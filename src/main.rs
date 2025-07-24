@@ -22,31 +22,31 @@ fn create_monitor_config(file_path: &str) -> File {
     }
 
     // Create and write default configuration to file
-    let file: File = File::create(file_path)
+    let mut file: File = File::create(file_path)
         .expect(format!("Unable to create create configuration file at {}", "file_path").as_str());
     let default_config: Config = Config { to_monitor: "path/to/file".to_string() };
-    file.write_all(default_config);
+    let _ = file.write_all(serde_json::to_string(&default_config).unwrap().as_bytes());
 
     return file;
 }
 
 fn main() -> io::Result<()> {
-    // let file = create_monitor_config(r"C:\Users\Ethal\Desktop\rusty-monitor\target\debug\monitor_config.txt");
-
     // Get the directory of the executable and use that to get the monitor configuration
     let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
 
     config_path.set_file_name("monitor_config");
     config_path.set_extension(".txt");
 
-    // Read the content of the configuration
-    let config_file: File = File::open(config_path)?;
-    let mut reader: BufReader<File> = BufReader::new(config_file);
-    let mut buffer: String = String::new();
-    reader.read_line(&mut buffer)?;
+    create_monitor_config(config_path.to_str().unwrap());
 
-    // Print line read
-    println!("Line read: {}", buffer);
+    // // Read the content of the configuration
+    // let config_file: File = File::open(config_path)?;
+    // let mut reader: BufReader<File> = BufReader::new(config_file);
+    // let mut buffer: String = String::new();
+    // reader.read_line(&mut buffer)?;
+
+    // // Print line read
+    // println!("Line read: {}", buffer);
 
     Ok(())
 }
