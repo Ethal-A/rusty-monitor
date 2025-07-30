@@ -1,13 +1,19 @@
 use core::panic;
 use std::env::current_exe;
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 struct Config {
     to_monitor: String
+}
+
+struct FileData<'a> {
+    path: &'a Path,
+    data: String,
+    sha_256_hash: String
 }
 
 /// Create a monitoring configuration file at `file_path`
@@ -26,6 +32,16 @@ fn create_monitor_config(file_path: &str) -> File {
     return file;
 }
 
+/// Reads the content of a file at `path` and returns `FileData`
+fn get_file_data(path: &Path) -> io::Result<FileData> {
+    assert!(path.exists(), "path either does not exist or cannot be reached");
+    let data: String = fs::read_to_string(path)?;
+    let hash: String = sha256::digest(&data);
+    return Ok(
+        FileData { path: path, data: data, sha_256_hash: hash }
+    );
+}
+
 fn main() -> io::Result<()> {
     // Get the directory of the executable and use that to get the monitor configuration
     let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
@@ -33,16 +49,9 @@ fn main() -> io::Result<()> {
     config_path.set_file_name("monitor_config");
     config_path.set_extension("txt");
 
-    create_monitor_config(config_path.to_str().unwrap());
-
-    // // Read the content of the configuration
-    // let config_file: File = File::open(config_path)?;
-    // let mut reader: BufReader<File> = BufReader::new(config_file);
-    // let mut buffer: String = String::new();
-    // reader.read_line(&mut buffer)?;
-
-    // // Print line read
-    // println!("Line read: {}", buffer);
+    // Testing:
+    // create_monitor_config(config_path.to_str().unwrap());
+    // print!("{}", get_file_data(config_path.as_path()).expect("error").data);
 
     Ok(())
 }
