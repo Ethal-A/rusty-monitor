@@ -13,11 +13,7 @@ struct Config {
 /// Create a monitoring configuration file at `file_path`
 fn create_monitor_config(file_path: &str) -> File {
     // Ensure the file does not currently exist
-    let file_exists: bool = match Path::new(file_path).try_exists() { // TODO: replace with expect
-        Ok(res) => res,
-        Err(err) => panic!("Error when checking if {} exists. \nError: {}", file_path, err),
-    };
-    if file_exists {
+    if Path::new(file_path).exists() {
         panic!("File at {} already exits.", file_path);
     }
 
@@ -35,7 +31,7 @@ fn main() -> io::Result<()> {
     let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
 
     config_path.set_file_name("monitor_config");
-    config_path.set_extension(".txt");
+    config_path.set_extension("txt");
 
     create_monitor_config(config_path.to_str().unwrap());
 
