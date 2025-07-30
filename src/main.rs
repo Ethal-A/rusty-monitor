@@ -10,8 +10,8 @@ struct Config {
     to_monitor: String
 }
 
-struct FileData<'a> {
-    path: &'a Path,
+struct FileData {
+    path: PathBuf,
     data: String,
     sha_256_hash: String
 }
@@ -34,11 +34,11 @@ fn create_monitor_config(file_path: &str) -> File {
 
 /// Reads the content of a file at `path` and returns `FileData`
 fn get_file_data(path: &Path) -> io::Result<FileData> {
-    assert!(path.exists(), "path either does not exist or cannot be reached");
-    let data: String = fs::read_to_string(path)?;
+    // TODO: figure out a way to handle an invalid path without dying.
+    let data: String = fs::read_to_string(path).expect("path either does not exist or cannot be reached");
     let hash: String = sha256::digest(&data);
     return Ok(
-        FileData { path: path, data: data, sha_256_hash: hash }
+        FileData { path: path.to_path_buf(), data: data, sha_256_hash: hash }
     );
 }
 
