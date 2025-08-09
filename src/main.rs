@@ -21,11 +21,11 @@ impl FileData {
 }
 
 /// Represents a monitor that reads the content of files as they update
-struct Monitor {
+struct FileMonitor {
     files: Vec<FileData>
 }
-impl Monitor {
-    fn new() -> Self {
+impl FileMonitor {
+    pub fn new() -> Self {
         Self {
             files: Vec::new()
         }
@@ -41,7 +41,7 @@ impl Monitor {
 /// Reads the content of a file at `path` and returns `FileData`
 fn get_file_data(path: &Path) -> FileData {
     // TODO: figure out a way to handle an invalid path without dying.
-    let data: String = fs::read_to_string(path).expect("path either does not exist or cannot be reached");
+    let data: String = fs::read_to_string(path).expect("Path either does not exist or cannot be reached");
     return FileData { path: path.to_path_buf(), data: data };
 }
 
@@ -54,6 +54,12 @@ fn main() -> io::Result<()> {
     let config_info: String = fs::read_to_string(config_path).expect("Failed to read configuration file - ensure JSON format and that paths are unix-style");
     let to_monitor: Vec<String> = serde_json::from_str::<Config>(config_info.as_str())
         .expect("Failed to deseralise configuration file. Please check that the format is correct").to_monitor;
+
+    // TEST: Read file contents
+    let mut monitor: FileMonitor = FileMonitor::new();
+    for path in to_monitor.iter() {
+        monitor.read_file(Path::new(path));
+    }
 
     Ok(())
 }
