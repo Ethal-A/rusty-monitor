@@ -1,9 +1,9 @@
-use core::panic;
 use std::env::current_exe;
-use std::fs::{self, read_to_string, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
+mod forwarder;
 
 #[derive(Serialize, Deserialize)]
 struct Config {
