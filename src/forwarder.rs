@@ -1,11 +1,6 @@
 use serde::{Deserialize, Serialize, de::value::Error};
 use std::{
-    alloc::System,
-    fs::{self, Metadata},
-    os::windows::fs::MetadataExt,
-    path::Path,
-    path::PathBuf,
-    time::SystemTime,
+    alloc::System, fs::{self, Metadata}, io, os::windows::fs::MetadataExt, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}
 };
 
 /// A file to be monitored
@@ -42,7 +37,7 @@ impl TargetFile {
 }
 
 /// File data to be sent to the receiver
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct FileData {
     file_path: PathBuf,
     data: Vec<u8>,
@@ -66,44 +61,73 @@ impl Forwarder {
     /// Adds `target_file` to `to_monitor` in the `Forwarder` struct
     ///
     /// The list of target files in `to_monitor` will be monitored
-    pub fn add_monitoring_of(&mut self, target_file: TargetFile) {
+    pub fn add_monitoring_of(&mut self, target_file: TargetFile) -> io::Result<()> {
+        // Check that the file path is valid and that it is a file (not a directory)
+        let path = target_file.path_buf.as_path();
+        let metadata = fs::metadata(path)?;   // Any errors can be raised
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Path provided is not to a file: {:?}", path),
+            ));
+        }
+
         self.to_monitor.push(target_file);
+        Ok(())
     }
 
     /// Returns the last `modified` and `accessed` times for a provided file `path`.
-    fn get_modified_and_accessed(path: &Path) -> std::io::Result<(SystemTime, SystemTime)> {
+    fn get_modified_and_accessed(path: &Path) -> std::io::Result<(Metadata, SystemTime, SystemTime)> {
         let metadata = fs::metadata(path)?;
         let modified = metadata.modified()?;
         let accessed = metadata.accessed()?;
-        Ok((modified, accessed))
+        Ok((metadata, modified, accessed))
     }
 
     /// Goes through list of target files `to_monitor` and fills
     /// `send_queue` with `FileData` if the `TargetFile` has been updated since this was last called
     pub fn fill_send_queue(&mut self) {
-        for target_file in &mut self.to_monitor {
+        'file_reading: for target_file in &mut self.to_monitor {
             // Check if the file has been updated
-            let path = &target_file.path_buf;
-            let (modified, accessed) = match Forwarder::get_modified_and_accessed(path) {
-                Ok((modified, accessed)) => (modified, accessed),
+            let path = target_file.path_buf.as_path();
+            let (metadata, modified, accessed) = match Forwarder::get_modified_and_accessed(path) {
+                Ok((metadata, modified, accessed)) => (metadata, modified, accessed),
                 Err(err) => {
-                    eprintln!("Error reading metadata for {}: {}", path.display(), err);
+                    eprintln!("Error reading metadata for {:?}: {}", path, err);
                     continue;
                 }
             };
 
             if target_file.check_needs_update(modified) {
+                // Check that the file is ready to be read (otherwise you can end up reading empty or incomplete files)
+                let mut last_file_size = metadata.len();
+                let upper_range = 3*10^3;
+                for i in 0..upper_range {
+                    if i >= upper_range - 1 {
+                        eprintln!("Timed out waiting for file to stop changing: {:?}", path);
+                        continue 'file_reading;
+                    }
+
+                    thread::sleep(Duration::from_millis(10));
+                    let size = metadata.len();
+                    if size == last_file_size {
+                        break;
+                    } else {
+                        last_file_size = size;
+                    }
+                }
+
                 // Read data and add to queue
                 let data = match fs::read(path) {
                     Ok(data) => data,
                     Err(err) => {
-                        eprintln!("Error reading data for {}: {}", path.display(), err);
+                        eprintln!("Error reading data for {:?}: {}", path, err);
                         continue;
                     }
                 };
 
                 self.send_queue.push(FileData {
-                    file_path: path.clone(),
+                    file_path: path.to_path_buf(),
                     data: data,
                     accessed: accessed,
                     modified: modified,

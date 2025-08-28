@@ -3,46 +3,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
+
+use crate::forwarder::Forwarder;
+use crate::forwarder::TargetFile;
 mod forwarder;
 
 #[derive(Serialize, Deserialize)]
 struct Config {
-    to_monitor: Vec<String>
-}
-
-struct FileData {
-    path: PathBuf,
-    data: String,
-}
-impl FileData {
-    fn get_hash(&self) -> String {
-        sha256::digest(self.data.clone())
-    }
-}
-
-/// Represents a monitor that reads the content of files as they update
-struct FileMonitor {
-    files: Vec<FileData>
-}
-impl FileMonitor {
-    pub fn new() -> Self {
-        Self {
-            files: Vec::new()
-        }
-    }
-
-    /// Reads the content of `path` and stores it as `FileData`
-    fn read_file(&mut self, path: &Path) {
-        let file_data: FileData = get_file_data(path);
-        self.files.push(file_data);
-    }
-}
-
-/// Reads the content of a file at `path` and returns `FileData`
-fn get_file_data(path: &Path) -> FileData {
-    // TODO: figure out a way to handle an invalid path without dying.
-    let data: String = fs::read_to_string(path).expect("Path either does not exist or cannot be reached");
-    return FileData { path: path.to_path_buf(), data: data };
+    to_monitor: Vec<PathBuf>
 }
 
 fn main() -> io::Result<()> {
@@ -52,14 +20,22 @@ fn main() -> io::Result<()> {
     config_path.set_extension("txt");
 
     let config_info: String = fs::read_to_string(config_path).expect("Failed to read configuration file - ensure JSON format and that paths are unix-style");
-    let to_monitor: Vec<String> = serde_json::from_str::<Config>(config_info.as_str())
+    let to_monitor: Vec<PathBuf> = serde_json::from_str::<Config>(config_info.as_str())
         .expect("Failed to deseralise configuration file. Please check that the format is correct").to_monitor;
 
-    // TEST: Read file contents
-    let mut monitor: FileMonitor = FileMonitor::new();
-    for path in to_monitor.iter() {
-        monitor.read_file(Path::new(path));
+    let mut forwarder = Forwarder::new();
+    for path_buf in to_monitor {
+        match forwarder.add_monitoring_of(TargetFile::new(path_buf.clone())) {
+            Ok(()) => (),
+            Err(err) => eprint!("Unable to monitor file at path {:?}: {}", path_buf, err)
+        }
     }
-
-    Ok(())
+    
+    loop {
+        forwarder.fill_send_queue();
+        let pop = forwarder.pop_send_queue();
+        if !pop.is_none() {
+            println!("New content:\n{:?}", pop);
+        }
+    }
 }
