@@ -100,31 +100,38 @@ impl Forwarder {
 
             if target_file.check_needs_update(modified) {
                 // Check that the file is ready to be read (otherwise you can end up reading empty or incomplete files)
-                let mut last_file_size = metadata.len();
+                let (mut data, mut hash) = match fs::read(path) {
+                    Ok(data) => (data.clone(), sha256::digest(data)),
+                    Err(err) => {
+                        eprintln!("Error reading data for {:?}: {}", path, err);
+                        continue 'file_reading;
+                    }
+                };
+
+                // You can use the file length but if the characters change whilst the file length does not, it will not recognise the file change.
                 let upper_range = 3*10^3;
                 for i in 0..upper_range {
-                    if i >= upper_range - 1 {
+                    if i >= upper_range - 1 {   // Will at most wait just under 30 seconds
                         eprintln!("Timed out waiting for file to stop changing: {:?}", path);
                         continue 'file_reading;
                     }
 
                     thread::sleep(Duration::from_millis(10));
-                    let size = metadata.len();
-                    if size == last_file_size {
+                    let (tmp_data, tmp_hash) = match fs::read(path) {
+                        Ok(tmp_data) => (tmp_data.clone(), sha256::digest(tmp_data)),
+                        Err(err) => {
+                            eprintln!("Error reading data for {:?}: {}", path, err);
+                            continue 'file_reading;
+                        }
+                    };
+
+                    if hash == tmp_hash {
                         break;
                     } else {
-                        last_file_size = size;
+                        data = tmp_data;
+                        hash = tmp_hash;
                     }
                 }
-
-                // Read data and add to queue
-                let data = match fs::read(path) {
-                    Ok(data) => data,
-                    Err(err) => {
-                        eprintln!("Error reading data for {:?}: {}", path, err);
-                        continue;
-                    }
-                };
 
                 self.send_queue.push(FileData {
                     file_path: path.to_path_buf(),
