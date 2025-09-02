@@ -1,6 +1,10 @@
-use serde::{Deserialize, Serialize, de::value::Error};
+use serde::{Deserialize, Serialize};
 use std::{
-    alloc::System, fs::{self, Metadata}, io, os::windows::fs::MetadataExt, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}
+    fs::{self, Metadata},
+    io,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, SystemTime},
 };
 
 /// A file to be monitored
@@ -64,7 +68,7 @@ impl Forwarder {
     pub fn add_monitoring_of(&mut self, target_file: TargetFile) -> io::Result<()> {
         // Check that the file path is valid and that it is a file (not a directory)
         let path = target_file.path_buf.as_path();
-        let metadata = fs::metadata(path)?;   // Any errors can be raised
+        let metadata = fs::metadata(path)?; // Any errors can be raised
         if !metadata.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -77,11 +81,32 @@ impl Forwarder {
     }
 
     /// Returns the last `modified` and `accessed` times for a provided file `path`.
-    fn get_modified_and_accessed(path: &Path) -> std::io::Result<(Metadata, SystemTime, SystemTime)> {
+    fn get_modified_and_accessed(
+        path: &Path,
+    ) -> std::io::Result<(Metadata, SystemTime, SystemTime)> {
         let metadata = fs::metadata(path)?;
         let modified = metadata.modified()?;
         let accessed = metadata.accessed()?;
         Ok((metadata, modified, accessed))
+    }
+
+    /// Checks if the file size `last_size` has changed since the size of `path`
+    /// was last checked and returns true if the file size is the same and false
+    /// if it has changed. Will also return the most recently read file size.
+    ///
+    /// Helps avoid the problem of the file being read while it is being changed
+    ///
+    /// Note that if the file is updated without the size of the file changing,
+    /// this approach will fail to recognise that the file was has not stopped
+    /// updating. To solve this the function would need to check hashes but that
+    /// is very intensive.
+    fn has_changed(path: &Path, last_size: u64) -> std::io::Result<(bool, u64)> {
+        let cur_size = fs::metadata(path)?.len();
+        if cur_size == last_size {
+            return Ok((true, cur_size));
+        } else {
+            return Ok((false, cur_size));
+        }
     }
 
     /// Goes through list of target files `to_monitor` and fills
@@ -99,53 +124,50 @@ impl Forwarder {
             };
 
             if target_file.check_needs_update(modified) {
-                // Check that the file is ready to be read (otherwise you can end up reading empty or incomplete files)
-                let (mut data, mut hash) = match fs::read(path) {
-                    Ok(data) => (data.clone(), sha256::digest(data)),
-                    Err(err) => {
-                        eprintln!("Error reading data for {:?}: {}", path, err);
-                        continue 'file_reading;
-                    }
-                };
-
-                // You can use the file length but if the characters change whilst the file length does not, it will not recognise the file change.
-                let upper_range = 3*10^3;
-                for i in 0..upper_range {
-                    if i >= upper_range - 1 {   // Will at most wait just under 30 seconds
-                        eprintln!("Timed out waiting for file to stop changing: {:?}", path);
-                        continue 'file_reading;
-                    }
-
+                // Check that the file is not currently being written to (otherwise you can end up reading empty or incomplete files)
+                let mut last_size = metadata.len();
+                let mut same = false;
+                let upper_range = 3 * 10 ^ 3; // Will at most wait just under 30 seconds
+                for _ in 0..upper_range {
                     thread::sleep(Duration::from_millis(10));
-                    let (tmp_data, tmp_hash) = match fs::read(path) {
-                        Ok(tmp_data) => (tmp_data.clone(), sha256::digest(tmp_data)),
+                    (same, last_size) = match Forwarder::has_changed(path, last_size) {
+                        Ok((same, cur_size)) => (same, cur_size),
+                        Err(err) => {
+                            eprintln!("Error reading metadata for {:?}: {}", path, err);
+                            continue 'file_reading;
+                        }
+                    };
+                    if same {
+                        break;
+                    }
+                }
+
+                if same {
+                    let data = match fs::read(path) {
+                        Ok(data) => data,
                         Err(err) => {
                             eprintln!("Error reading data for {:?}: {}", path, err);
                             continue 'file_reading;
                         }
                     };
 
-                    if hash == tmp_hash {
-                        break;
-                    } else {
-                        data = tmp_data;
-                        hash = tmp_hash;
-                    }
+                    self.send_queue.push(FileData {
+                        file_path: path.to_path_buf(),
+                        data: data,
+                        accessed: accessed,
+                        modified: modified,
+                    });
+                    target_file.update_last_edited(modified);
+                } else {
+                    eprintln!("Timed out waiting for file to stop changing: {:?}", path);
+                    continue 'file_reading;
                 }
-
-                self.send_queue.push(FileData {
-                    file_path: path.to_path_buf(),
-                    data: data,
-                    accessed: accessed,
-                    modified: modified,
-                });
-                target_file.update_last_edited(modified);
             }
         }
     }
 
     /// Pops the top item from `send_queue`
-    /// 
+    ///
     /// Returns either `FileData` or `None`
     pub fn pop_send_queue(&mut self) -> Option<FileData> {
         self.send_queue.pop()
