@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, Metadata},
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
     thread,
     time::{Duration, SystemTime},
@@ -81,9 +81,7 @@ impl Forwarder {
     }
 
     /// Returns the last `modified` and `accessed` times for a provided file `path`.
-    fn get_modified_and_accessed(
-        path: &Path,
-    ) -> std::io::Result<(Metadata, SystemTime, SystemTime)> {
+    fn get_modified_and_accessed(path: &Path) -> std::io::Result<(Metadata, SystemTime, SystemTime)> {
         let metadata = fs::metadata(path)?;
         let modified = metadata.modified()?;
         let accessed = metadata.accessed()?;
@@ -164,6 +162,19 @@ impl Forwarder {
                 }
             }
         }
+    }
+
+    pub fn pop_and_send(&mut self, target_address: String) -> std::io::Result<bool> {
+        let file_data = self.send_queue.pop();
+        if file_data.is_none() {
+            return Ok(false);
+        }
+
+        // Establish a TCP connection and send the file data
+        let mut stream = std::net::TcpStream::connect(target_address)?;
+        let file_data_seralised = serde_json::to_string(&file_data)?;
+        stream.write_all(file_data_seralised.as_bytes())?;
+        return Ok(true);
     }
 
     /// Pops the top item from `send_queue`

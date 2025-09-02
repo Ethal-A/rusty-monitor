@@ -33,11 +33,12 @@ fn main() -> io::Result<()> {
             .map_err(|err| eprint!("Unable to monitor file at path {:?}: {}", path_buf, err));
     }
 
+    let target_address = "localhost:8000".to_string();
     loop {
         forwarder.fill_send_queue();
-        let pop = forwarder.pop_send_queue();
-        if !pop.is_none() {
-            println!("New content:\n{:?}", pop);
-        }
+        match forwarder.pop_and_send(target_address.clone()) {
+            Ok(success) => println!("Sent data: {}", if success {"successfully"} else {"unsuccessfully"}),
+            Err(err) => eprintln!("Failed to send data to {} with error: {}", target_address, err)
+        };
     }
 }
