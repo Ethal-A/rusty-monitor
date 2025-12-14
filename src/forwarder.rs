@@ -164,8 +164,11 @@ impl Forwarder {
         }
     }
 
+    /// Sends the `FileData` at the top of the send queue to the provided `target_address`
+    /// Will not remove the data from the top of the send queue if the sending fails.
     pub fn pop_and_send(&mut self, target_address: String) -> std::io::Result<bool> {
-        let file_data = self.send_queue.pop();
+        // Check that the send queue is not empty
+        let file_data: Option<&FileData> = self.send_queue.get(0);
         if file_data.is_none() {
             return Ok(false);
         }
@@ -174,13 +177,9 @@ impl Forwarder {
         let mut stream = std::net::TcpStream::connect(target_address)?;
         let file_data_seralised = serde_json::to_string(&file_data)?;
         stream.write_all(file_data_seralised.as_bytes())?;
-        return Ok(true);
-    }
 
-    /// Pops the top item from `send_queue`
-    ///
-    /// Returns either `FileData` or `None`
-    pub fn pop_send_queue(&mut self) -> Option<FileData> {
-        self.send_queue.pop()
+        // Remove from top of the queue
+        self.send_queue.pop();
+        return Ok(true);
     }
 }
