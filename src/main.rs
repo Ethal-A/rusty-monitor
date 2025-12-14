@@ -17,10 +17,10 @@ fn main() -> io::Result<()> {
     // Get the directory of the executable and use that to get the monitor configuration
     let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
     config_path.set_file_name("monitor_config");
-    config_path.set_extension("txt");
+    config_path.set_extension("json");
 
     let config_info: String = fs::read_to_string(config_path).expect(
-        "Failed to read configuration file - ensure JSON format and that paths are unix-style",
+        "Failed to read configuration file (monitor_config.json) - ensure JSON format and that paths are unix-style",
     );
     let to_monitor: Vec<PathBuf> = serde_json::from_str::<Config>(config_info.as_str())
         .expect("Failed to deseralise configuration file. Please check that the format is correct")
