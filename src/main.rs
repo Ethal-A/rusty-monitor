@@ -37,7 +37,11 @@ fn main() -> io::Result<()> {
     loop {
         forwarder.fill_send_queue();
         match forwarder.pop_and_send(target_address.clone()) {
-            Ok(success) => println!("Sent data: {}", if success {"successfully"} else {"unsuccessfully"}),
+            Ok(success) => {
+                if success {
+                    println!("Sent data successfully");
+                }
+            },            
             Err(err) => eprintln!("Failed to send data to {} with error: {}", target_address, err)
         };
     }
