@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, Metadata},
     io::{self, Write},
@@ -6,6 +5,7 @@ use std::{
     thread,
     time::{Duration, SystemTime},
 };
+use rusty_monitor::FileData;
 
 /// A file to be monitored
 pub struct TargetFile {
@@ -38,15 +38,6 @@ impl TargetFile {
         self.last_edited = Some(date);
         return true;
     }
-}
-
-/// File data to be sent to the receiver
-#[derive(Serialize, Deserialize, Debug)]
-pub struct FileData {
-    file_path: PathBuf,
-    data: Vec<u8>,
-    accessed: SystemTime,
-    modified: SystemTime,
 }
 
 pub struct Forwarder {

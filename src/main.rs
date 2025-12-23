@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
-use std::env::current_exe;
-use std::fs;
-use std::io;
-use std::path::{PathBuf};
-
+use std::{
+    env::current_exe,
+    fs,
+    io,
+    path::PathBuf
+};
 use crate::forwarder::Forwarder;
 use crate::forwarder::TargetFile;
 mod forwarder;
