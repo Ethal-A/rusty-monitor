@@ -3,11 +3,14 @@ use std::{
     env::current_exe,
     fs,
     io,
-    path::PathBuf
+    path::PathBuf,
+    env,
 };
 use crate::forwarder::Forwarder;
 use crate::forwarder::TargetFile;
+use crate::listener::Listener;
 mod forwarder;
+mod listener;
 
 #[derive(Serialize, Deserialize)]
 struct Config {
@@ -15,35 +18,43 @@ struct Config {
 }
 
 fn main() -> io::Result<()> {
-    // Get the directory of the executable and use that to get the monitor configuration
-    let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
-    config_path.set_file_name("monitor_config");
-    config_path.set_extension("json");
+    // Take in arguments and use them to determine if the program should listen or send
+    // The default is to send
+    let args: Vec<String> = env::args().collect();
+    if args.len() > 1 && args[1] == "listen" { // TODO: Handle better
+        let listener: Listener<&str> = Listener::new("localhost:8000");
+        listener.listen()
+    } else {
+        // Get the directory of the executable and use that to get the monitor configuration
+        let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
+        config_path.set_file_name("monitor_config");
+        config_path.set_extension("json");
 
-    let config_info: String = fs::read_to_string(config_path).expect(
-        "Failed to read configuration file (monitor_config.json) - ensure JSON format and that paths are unix-style",
-    );
-    let to_monitor: Vec<PathBuf> = serde_json::from_str::<Config>(config_info.as_str())
-        .expect("Failed to deseralise configuration file. Please check that the format is correct")
-        .to_monitor;
+        let config_info: String = fs::read_to_string(config_path).expect(
+            "Failed to read configuration file (monitor_config.json) - ensure JSON format and that paths are unix-style",
+        );
+        let to_monitor: Vec<PathBuf> = serde_json::from_str::<Config>(config_info.as_str())
+            .expect("Failed to deseralise configuration file. Please check that the format is correct")
+            .to_monitor;
 
-    let mut forwarder = Forwarder::new();
-    for path_buf in to_monitor {
-        let _ = forwarder
-            .add_monitoring_of(TargetFile::new(path_buf.clone()))
-            .map_err(|err| eprint!("Unable to monitor file at path {:?}: {}", path_buf, err));
-    }
+        let mut forwarder = Forwarder::new();
+        for path_buf in to_monitor {
+            let _ = forwarder
+                .add_monitoring_of(TargetFile::new(path_buf.clone()))
+                .map_err(|err| eprint!("Unable to monitor file at path {:?}: {}", path_buf, err));
+        }
 
-    let target_address = "localhost:8000".to_string();
-    loop {
-        forwarder.fill_send_queue();
-        match forwarder.pop_and_send(target_address.clone()) {
-            Ok(success) => {
-                if success {
-                    println!("Sent data successfully");
-                }
-            },            
-            Err(err) => eprintln!("Failed to send data to {} with error: {}", target_address, err)
-        };
+        let target_address = "localhost:8000".to_string();
+        loop {
+            forwarder.fill_send_queue();
+            match forwarder.pop_and_send(target_address.clone()) {
+                Ok(success) => {
+                    if success {
+                        println!("Sent data successfully");
+                    }
+                },            
+                Err(err) => eprintln!("Failed to send data to {} with error: {}", target_address, err)
+            };
+        }
     }
 }
