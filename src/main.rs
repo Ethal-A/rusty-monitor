@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::{
     env::current_exe,
     fs,
@@ -8,7 +9,7 @@ use std::{
 };
 use crate::forwarder::Forwarder;
 use crate::forwarder::TargetFile;
-use crate::listener::Listener;
+use crate::listener::listen;
 mod forwarder;
 mod listener;
 
@@ -22,8 +23,11 @@ fn main() -> io::Result<()> {
     // The default is to send
     let args: Vec<String> = env::args().collect();
     if args.len() > 1 && args[1] == "listen" { // TODO: Handle better
-        let listener: Listener<&str> = Listener::new("localhost:8000");
-        listener.listen()
+        let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 8000);
+        let path_buf = PathBuf::new();
+        if let Err(err) = listen(socket, &path_buf) {
+            eprint!("An error occurred whilst attempting to listen on socket {} and storing incoming data at {}: {} ", socket, path_buf.display(), err);
+        }
     } else {
         // Get the directory of the executable and use that to get the monitor configuration
         let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
@@ -57,4 +61,6 @@ fn main() -> io::Result<()> {
             };
         }
     }
+
+    return Ok(());
 }
