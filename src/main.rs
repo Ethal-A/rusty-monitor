@@ -24,7 +24,8 @@ fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().collect();
     if args.len() > 1 && args[1] == "listen" { // TODO: Handle better
         let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 8000);
-        let path_buf = PathBuf::new();
+        let mut path_buf = PathBuf::new();
+        path_buf.push("listener"); // TODO: Allow user to provide their own path
         if let Err(err) = listen(socket, &path_buf) {
             eprint!("An error occurred whilst attempting to listen on socket {} and storing incoming data at {}: {} ", socket, path_buf.display(), err);
         }
