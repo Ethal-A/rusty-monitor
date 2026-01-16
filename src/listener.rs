@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, OpenOptions}, io::{self, BufWriter, Read, Write}, net::{SocketAddr, TcpListener}, path::PathBuf
+    fs::{self, OpenOptions}, io::{self, BufWriter, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener}, path::PathBuf
 };
 
 use chrono::{DateTime, Utc};
@@ -17,8 +17,15 @@ struct MetdataRow<'a> {
 
 const METADATA_FILE_NAME: &str = "metadata.csv";
 
-/// Listens on `socket` for `FileData` and stores the details inside `dir`.
-pub fn listen(socket: SocketAddr, dir: &PathBuf) -> io::Result<()> {
+pub struct ListenConfig {
+    pub port: u16,
+    pub storage: PathBuf,
+}
+
+/// Takes a `listen_config` and will listen on the port specified and storage data at the storage specified
+pub fn listen(listen_config: ListenConfig) -> io::Result<()> {
+    let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0,0,0,0)), listen_config.port);
+    let dir = &listen_config.storage;
     // Create the directory if it does not already exist
     if !dir.exists() {
         fs::create_dir_all(dir)?;

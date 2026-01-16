@@ -1,9 +1,8 @@
 use clap::Parser;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use crate::forwarder::{Forwarder, ForwarderConfig, TargetFile};
-use crate::listener::listen;
+use crate::listener::{ListenConfig, listen};
 use rusty_monitor::{RustyMonitorConfig, RustyMonitorConfigModification, create_config, get_config, modify_config};
 use rusty_monitor_args::*;
 mod rusty_monitor_args;
@@ -12,8 +11,6 @@ mod listener;
 
 fn main() -> io::Result<()> {
     let args = RustyMonitorArgs::parse();
-
-    println!("{:?}", &args);
 
     // Check that config exists or is being created
     if let Mode::Config(ref config) = args.mode && let ConfigCommand::Create(_) = config.config_command {
@@ -88,20 +85,30 @@ fn main() -> io::Result<()> {
                 forwarder.pop_and_send();
             }
         },
-        Mode::Listen(ref listen_args) => { // TODO: Make inputs robust like with forwarder
-            // Configuration preference is arguments > configuration file
-            let config = get_config(&args.config)?;
-            let port = if listen_args.port.is_some() { listen_args.port.unwrap() } else { config.port };
-            let storage = if listen_args.storage.is_some() { listen_args.storage.clone().unwrap() } else { config.storage };
+        Mode::Listen(ref listen_args) => {
+            // Configuration preference are arguments > configuration file > default
+            let mut listener_config = ListenConfig {
+                port: Listen::DEFAULT_PORT,
+                storage: PathBuf::from(Listen::DEFAULT_STORAGE),
+            };
+
+            // Apply configuration file if relevant
+            if !args.no_config {
+                let config_file_content = get_config(&args.config)?;
+                listener_config.port = config_file_content.port;
+                listener_config.storage = config_file_content.storage;
+            }
+
+            // Apply arguments if relevant
+            listener_config.port = if let Some(port) = listen_args.port { port } else { listener_config.port };
+            listener_config.storage = if let Some(storage) = &listen_args.storage { storage.to_path_buf() } else { listener_config.storage };
 
             // Begin listening
-            if let Err(err) = listen(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0,0,0,0)), port), &storage) {
-                panic!("An error occurred whilst attempting to listen on port {} and storing incoming data at {}: {} ", port, storage.display(), err);
+            if let Err(err) = listen(listener_config) {
+                panic!("An error occurred whilst attempting to listen: {} ", err);
             }
         }
     }
-
-    // println!("{:?}", args);
 
     return Ok(());
 }

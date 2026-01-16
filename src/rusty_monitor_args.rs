@@ -4,7 +4,6 @@ use std::{
 };
 
 use clap::{ArgAction, Args, Parser, Subcommand};
-use rusty_monitor::RustyMonitorConfig;
 
 #[derive(Parser, Debug)]
 #[command(author, version, long_about = None)]
@@ -52,12 +51,12 @@ pub struct Monitor {
     pub monitor: Option<Vec<PathBuf>>,
 }
 
-/// Creates an instance of `Monitor` from a `RustyMonitorConfig`
+/// Provides default values which can be used elsewhere
 impl Monitor {
     pub const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     pub const DEFAULT_PORT: u16 = 8000;
     pub const DEFAULT_META_ONLY: bool = false;
-    pub const DEFAULT_MONITOR: Vec<PathBuf> = Vec::new();
+    pub const DEFAULT_MONITOR: Vec<PathBuf> = Vec::new();   // Not currently used
 }
 
 #[derive(Debug, Args)]
@@ -69,6 +68,11 @@ pub struct Listen {
     /// Path to directory where metadata and incoming files should be stored
     #[arg(short, long)]
     pub storage: Option<PathBuf>,
+}
+
+impl Listen {
+    pub const DEFAULT_PORT: u16 = 8000;
+    pub const DEFAULT_STORAGE: &str = "listener";
 }
 
 #[derive(Debug, Args)]

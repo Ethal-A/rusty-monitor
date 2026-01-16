@@ -166,6 +166,9 @@ impl Forwarder {
         }
     }
 
+    /// Sends the provided `file_data` to the `socket`
+    /// 
+    /// Will return an error if it fails
     fn send(file_data: &FileData, socket: &SocketAddr) -> std::io::Result<()> {
         // Establish a TCP connection and send the file data
         let mut stream = std::net::TcpStream::connect(socket)?;
