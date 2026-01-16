@@ -1,178 +1,107 @@
-use serde::{Deserialize, Serialize};
-use std::fs::OpenOptions;
-use std::io::{BufReader, BufWriter, Read};
+use clap::Parser;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::{
-    env::current_exe,
-    fs,
-    io,
-    path::PathBuf,
-    env,
-};
-use clap::{ArgAction, Parser};
-use crate::forwarder::Forwarder;
-use crate::forwarder::TargetFile;
+use std::path::PathBuf;
+use crate::forwarder::{Forwarder, ForwarderConfig, TargetFile};
 use crate::listener::listen;
+use rusty_monitor::{RustyMonitorConfig, RustyMonitorConfigModification, create_config, get_config, modify_config};
+use rusty_monitor_args::*;
+mod rusty_monitor_args;
 mod forwarder;
 mod listener;
 
-#[derive(Serialize, Deserialize)]
-struct Config {
-    to_monitor: Vec<PathBuf>,
-}
-
-#[derive(Parser, Debug)]
-#[command(version, long_about = None)]
-struct Args {
-    /// Specify what port to listen on if listen mode is or what port to send to otherwise
-    #[arg(short, long, default_value_t=8000)]
-    port: u16,
-
-    /// Whether to monitor files and send or listen for incoming traffic.
-    /// 
-    /// Default is to monitor.
-    #[arg(short, long, default_value_t=false)]
-    listener: bool,
-
-    /// Path to directory where metadata and incoming files should be stored
-    /// 
-    /// Only used when listener mode is enabled
-    #[arg(short, long, default_value="listener")]
-    store: PathBuf,
-
-    /// Specify what IP address to send to when in monitor mode
-    /// 
-    /// Only used when in monitor mode
-    /// 
-    /// Will default to the loop back address
-    #[arg(short, long, default_value_t=IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)))]
-    ip: IpAddr,
-
-    /// Only metadata mode for sending only information about the files modified without the files themselves
-    /// 
-    /// Only used when in monitor mode.
-    #[arg(short, long, action=ArgAction::SetFalse)]
-    meta_only: bool,
-
-    /// Add file path to list of files to be monitored
-    /// 
-    /// No other arguments will be processed
-    /// 
-    /// The program will stop after updating the monitoring configuration
-    #[arg(short, long)]
-    add_monitoring: Option<PathBuf>,
-
-    /// Path to the monitoring configuration
-    /// 
-    /// Only when listener mode is enabled
-    #[arg(short, long, default_value="monitor_config.json")]
-    config: PathBuf,
-
-    /// Generate a default monitoring configuration at the same location as the executable
-    /// 
-    /// No other arguments will be processed and the existing configuration will be overwritten
-    /// 
-    /// The program will stop after updating the monitoring configuration
-    #[arg(short, long, action=ArgAction::SetFalse)]
-    gen_config: bool,
-}
-
-/// Generates a monitoring configuration file at `path_to_config`
-fn generate_config(path_to_config: &PathBuf, monitoring_config: &Config) -> io::Result<()> {
-    let file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .open(path_to_config)?;
-    let buf_writer = BufWriter::new(file);
-    serde_json::to_writer(buf_writer, monitoring_config)?;
-    return Ok(());
-}
-
-/// Reads and deserializes the monitoring configuration file at `path_to_config`
-fn get_monitoring_config(path_to_config: &PathBuf) -> io::Result<Config> {
-    // Open the file and attempt to read from it
-    let file = fs::OpenOptions::new()
-            .read(true)
-            .open(path_to_config)?;
-    
-    let mut content = Vec::new();
-    BufReader::new(file).read_to_end(&mut content)?;
-
-    // Deserialize the content
-    let to_monitor = serde_json::from_slice::<Config>(&content)?;
-    return Ok(to_monitor);
-}
-
 fn main() -> io::Result<()> {
-    let args = Args::parse();
+    let args = RustyMonitorArgs::parse();
 
-    // Generate monitoring configuration if requested
-    if !args.gen_config {
-        generate_config(&args.config)?;
-        return Ok(());
+    println!("{:?}", &args);
+
+    // Check that config exists or is being created
+    if let Mode::Config(ref config) = args.mode && let ConfigCommand::Create(_) = config.config_command {
+        // Configuration is being generated, continue
+    } else if !args.no_config && !args.config.exists() {
+        // Preferrably this would be a singular condition checking if the commands passed are not 'config create' and if the configuration does not exist or is in no configuration mode, however, I am not sure how to do this nor can I find a way that rust allows this easily without nested match operations
+        panic!("Configuration does not exist or could not be found. Use \n\t--config\n to specify the path to the configuration or\n\tconfig create\n to generate a configuration file (can be combined with --config to specify a location for the configuration and a file name)")
     }
 
-    // Deserialize the mmonitoring configuration
-    let mut monitoring_config = match get_monitoring_config(&args.config) {
-        Ok(monitoring_config) => monitoring_config,
-        Err(err) => {
-            panic!("Error occurred whilst trying to read monitoring configuration at {:?}: {}\nConsider using the --gen-config to generate the configuration if it does not exist", &args.config, err)
+    match args.mode {
+        Mode::Config(config_args) => {
+            match config_args.config_command {
+                // Create a new configuration file
+                ConfigCommand::Create(create_args) => {
+                    create_config(&RustyMonitorConfig {
+                        ip: create_args.ip,
+                        port: create_args.port,
+                        storage: create_args.storage,
+                        monitor: Vec::new()
+                    }, &args.config)?;
+                    return Ok(());
+                },
+
+                // Modify the existing configuration 
+                ConfigCommand::Modify(modify_args) => {
+                    create_config(  // Reuse the create configuration function
+                        &modify_config(
+                            &get_config(&args.config)?,   // Get the existing configuration
+                             &RustyMonitorConfigModification {
+                                ip: modify_args.ip,
+                                port: modify_args.port,
+                                storage: modify_args.storage,
+                                add_monitoring: modify_args.add_monitoring,
+                                remove_monitoring: modify_args.remove_monitoring
+                            }),
+                        &args.config)?;
+                    return Ok(());
+                }
+            }
+        },
+        Mode::Monitor(monitor_args) => {
+            // Configuration preference are arguments > configuration file > default
+            let mut forwarder_config = ForwarderConfig {
+                ip: Monitor::DEFAULT_IP,
+                port: Monitor::DEFAULT_PORT,
+                meta_only: Monitor::DEFAULT_META_ONLY,
+                monitor: Vec::new(),
+            };
+
+            // Apply configuration file if relevant
+            if !args.no_config {
+                let config_file_content = get_config(&args.config)?;
+                forwarder_config.ip = config_file_content.ip;
+                forwarder_config.port = config_file_content.port;
+                // forwarder_config.meta_only = config_file_content.meta_only;
+                forwarder_config.monitor = config_file_content.monitor.iter().map(|path_buf| TargetFile::new(PathBuf::from(path_buf))).collect();
+            }
+
+            // Apply arguments if relevant
+            forwarder_config.ip = if let Some(ip) = monitor_args.ip { ip } else { forwarder_config.ip };
+            forwarder_config.port = if let Some(port) = monitor_args.port { port } else { forwarder_config.port };
+            forwarder_config.meta_only = if let Some(meta_only) = monitor_args.meta_only { meta_only } else { forwarder_config.meta_only };
+            forwarder_config.monitor = if let Some(monitor) = monitor_args.monitor
+                { monitor.iter().map(|path_buf| TargetFile::new(PathBuf::from(path_buf))).collect() } else { forwarder_config.monitor };
+
+            // Setup forwarder to monitor the files provided
+            let mut forwarder = Forwarder::from(forwarder_config);
+
+            // Infinite loop monitoring and forwarding data
+            loop {
+                forwarder.fill_send_queue();
+                forwarder.pop_and_send();
+            }
+        },
+        Mode::Listen(ref listen_args) => { // TODO: Make inputs robust like with forwarder
+            // Configuration preference is arguments > configuration file
+            let config = get_config(&args.config)?;
+            let port = if listen_args.port.is_some() { listen_args.port.unwrap() } else { config.port };
+            let storage = if listen_args.storage.is_some() { listen_args.storage.clone().unwrap() } else { config.storage };
+
+            // Begin listening
+            if let Err(err) = listen(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0,0,0,0)), port), &storage) {
+                panic!("An error occurred whilst attempting to listen on port {} and storing incoming data at {}: {} ", port, storage.display(), err);
+            }
         }
-    };
-
-    // Add additional monitoring if requested
-    if args.add_monitoring.is_some() {
-        monitoring_config.to_monitor.push(args.add_monitoring);
-
     }
+
+    // println!("{:?}", args);
 
     return Ok(());
 }
-
-// fn main() -> io::Result<()> {
-//     // Take in arguments and use them to determine if the program should listen or send
-//     // The default is to send
-//     let args: Vec<String> = env::args().collect();
-//     if args.len() > 1 && args[1] == "listen" { // TODO: Handle better
-//         let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 8000);
-//         let mut path_buf = PathBuf::new();
-//         path_buf.push("listener"); // TODO: Allow user to provide their own path
-//         if let Err(err) = listen(socket, &path_buf) {
-//             eprint!("An error occurred whilst attempting to listen on socket {} and storing incoming data at {}: {} ", socket, path_buf.display(), err);
-//         }
-//     } else {
-//         // Get the directory of the executable and use that to get the monitor configuration
-//         let mut config_path: PathBuf = current_exe().expect("Failed to get current directory path");
-//         config_path.set_file_name("monitor_config");
-//         config_path.set_extension("json");
-
-//         let config_info: String = fs::read_to_string(config_path).expect(
-//             "Failed to read configuration file (monitor_config.json) - ensure JSON format and that paths are unix-style",
-//         );
-//         let to_monitor: Vec<PathBuf> = serde_json::from_str::<Config>(config_info.as_str())
-//             .expect("Failed to deseralise configuration file. Please check that the format is correct")
-//             .to_monitor;
-
-//         let mut forwarder = Forwarder::new();
-//         for path_buf in to_monitor {
-//             let _ = forwarder
-//                 .add_monitoring_of(TargetFile::new(path_buf.clone()))
-//                 .map_err(|err| eprint!("Unable to monitor file at path {:?}: {}", path_buf, err));
-//         }
-
-//         let target_address = "localhost:8000".to_string();
-//         loop {
-//             forwarder.fill_send_queue();
-//             match forwarder.pop_and_send(target_address.clone()) {
-//                 Ok(success) => {
-//                     if success {
-//                         println!("Sent data successfully");
-//                     }
-//                 },            
-//                 Err(err) => eprintln!("Failed to send data to {} with error: {}", target_address, err)
-//             };
-//         }
-//     }
-
-//     return Ok(());
-// }

@@ -1,13 +1,10 @@
 use std::{
-    fs::{self, Metadata},
-    io::{self, Write},
-    path::{Path, PathBuf},
-    thread,
-    time::{Duration, SystemTime},
+    fs::{self, Metadata}, io::{self, Write}, net::{IpAddr, SocketAddr}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}
 };
 use rusty_monitor::FileData;
 
 /// A file to be monitored
+#[derive(Debug)]
 pub struct TargetFile {
     path_buf: PathBuf,
     last_edited: Option<SystemTime>,
@@ -40,22 +37,30 @@ impl TargetFile {
     }
 }
 
-pub struct Forwarder {
-    to_monitor: Vec<TargetFile>,
+pub struct ForwarderConfig {
+    pub ip: IpAddr,
+    pub port: u16,
+    pub meta_only: bool,
+    pub monitor: Vec<TargetFile>,
+}
+
+pub struct Forwarder { // TODO: ip, meta_only and port specification
+    forwarder_config: ForwarderConfig,
     send_queue: Vec<FileData>,
 }
 
 impl Forwarder {
-    pub fn new() -> Self {
+    /// Creates an instance of `Forwarder` from a `Monitor`
+    pub fn from(forwarder_config: ForwarderConfig) -> Self {
         Self {
-            to_monitor: Vec::new(),
+            forwarder_config,
             send_queue: Vec::new(),
         }
     }
 
-    /// Adds `target_file` to `to_monitor` in the `Forwarder` struct
+    /// Adds `target_file` to `monitoring` in the `Forwarder` struct
     ///
-    /// The list of target files in `to_monitor` will be monitored
+    /// The list of target files in `monitoring` will be monitored
     pub fn add_monitoring_of(&mut self, target_file: TargetFile) -> io::Result<()> {
         // Check that the file path is valid and that it is a file (not a directory)
         let path = target_file.path_buf.as_path();
@@ -67,7 +72,7 @@ impl Forwarder {
             ));
         }
 
-        self.to_monitor.push(target_file);
+        self.forwarder_config.monitor.push(target_file);
         Ok(())
     }
 
@@ -98,17 +103,23 @@ impl Forwarder {
         }
     }
 
-    /// Goes through list of target files `to_monitor` and fills
+    /// Goes through list of target files `monitoring` and fills
     /// `send_queue` with `FileData` if the `TargetFile` has been updated since this was last called
     pub fn fill_send_queue(&mut self) {
-        'file_reading: for target_file in &mut self.to_monitor {
+        'file_reading: for target_file in &mut self.forwarder_config.monitor {
+            // Check that the file exists
+            if !target_file.path_buf.exists() {
+                eprintln!("Could not find path: {}", target_file.path_buf.clone().display());
+                continue 'file_reading;
+            }
+
             // Check if the file has been updated
             let path = target_file.path_buf.as_path();
             let (metadata, modified, accessed) = match Forwarder::get_modified_and_accessed(path) {
                 Ok((metadata, modified, accessed)) => (metadata, modified, accessed),
                 Err(err) => {
                     eprintln!("Error reading metadata for {:?}: {}", path, err);
-                    continue;
+                    continue;   // Whilst the metadata could not gathered, other data may still be available to retrieve
                 }
             };
 
@@ -155,22 +166,32 @@ impl Forwarder {
         }
     }
 
-    /// Sends the `FileData` at the top of the send queue to the provided `target_address`
-    /// Will not remove the data from the top of the send queue if the sending fails.
-    pub fn pop_and_send(&mut self, target_address: String) -> std::io::Result<bool> {
-        // Check that the send queue is not empty
-        let file_data: Option<&FileData> = self.send_queue.get(0);
-        if file_data.is_none() {
-            return Ok(false);
-        }
-
+    fn send(file_data: &FileData, socket: &SocketAddr) -> std::io::Result<()> {
         // Establish a TCP connection and send the file data
-        let mut stream = std::net::TcpStream::connect(target_address)?;
+        let mut stream = std::net::TcpStream::connect(socket)?;
         let file_data_seralised = serde_json::to_string(&file_data)?;
         stream.write_all(file_data_seralised.as_bytes())?;
+        return Ok(());
+    }
 
-        // Remove from top of the queue
-        self.send_queue.pop();
-        return Ok(true);
+    /// Sends the `FileData` at the top of the send queue to the provided ip address and port
+    /// Will not remove the data from the top of the send queue if the sending fails.
+    pub fn pop_and_send(&mut self) -> bool {
+        // Check that the send queue is not empty
+        let file_data: Option<&FileData> = self.send_queue.get(0);
+        let file_data = if let Some(file_data) = file_data { file_data } else { return false };
+
+        // Establish a TCP connection and send the file data
+        match Forwarder::send(file_data, &SocketAddr::new(self.forwarder_config.ip, self.forwarder_config.port)) {
+            Ok(_) => {
+                println!("Successfully sent file data at {} to IP {} on port {}", file_data.file_path.display(), self.forwarder_config.ip, self.forwarder_config.port);
+                self.send_queue.pop();
+                return true;
+            }, // Remove from top of the queue
+            Err(err) => {
+                eprintln!("Error sending file data at {} to IP {} on port {}: {}", file_data.file_path.display(), self.forwarder_config.ip, self.forwarder_config.port, err);
+                return false;
+            }
+        }
     }
 }
