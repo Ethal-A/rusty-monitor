@@ -28,6 +28,7 @@ fn main() -> io::Result<()> {
                     create_config(&RustyMonitorConfig {
                         ip: create_args.ip,
                         port: create_args.port,
+                        meta_only: create_args.meta_only,
                         storage: create_args.storage,
                         monitor: Vec::new()
                     }, &args.config)?;
@@ -44,6 +45,7 @@ fn main() -> io::Result<()> {
                                 port: modify_args.port,
                                 storage: modify_args.storage,
                                 add_monitoring: modify_args.add_monitoring,
+                                meta_only: modify_args.meta_only,
                                 remove_monitoring: modify_args.remove_monitoring
                             }),
                         &args.config)?;
@@ -65,7 +67,7 @@ fn main() -> io::Result<()> {
                 let config_file_content = get_config(&args.config)?;
                 forwarder_config.ip = config_file_content.ip;
                 forwarder_config.port = config_file_content.port;
-                // forwarder_config.meta_only = config_file_content.meta_only;
+                forwarder_config.meta_only = config_file_content.meta_only;
                 forwarder_config.monitor = config_file_content.monitor.iter().map(|path_buf| TargetFile::new(PathBuf::from(path_buf))).collect();
             }
 

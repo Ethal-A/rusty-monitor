@@ -18,6 +18,7 @@ pub struct RustyMonitorConfig {
     pub ip: IpAddr,
     pub port: u16,
     pub storage: PathBuf,
+    pub meta_only: bool,
     pub monitor: Vec<PathBuf>,
 }
 
@@ -28,6 +29,7 @@ pub struct RustyMonitorConfigModification {
     pub port: Option<u16>,
     pub storage: Option<PathBuf>,
     pub add_monitoring: Option<PathBuf>,
+    pub meta_only: Option<bool>,
     pub remove_monitoring: Option<PathBuf>,
 }
 
@@ -48,9 +50,10 @@ pub fn create_config(config: &RustyMonitorConfig, path_to_config: &PathBuf) -> i
 /// Returns a new `RustyMonitorConfig` with the changes to `config` specified in `modification`
 pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorConfigModification) -> RustyMonitorConfig {
     let mut modified_config = RustyMonitorConfig {
-        ip: if modification.ip.is_none() {config.ip} else {modification.ip.unwrap()},
-        port: if modification.port.is_none() {config.port} else {modification.port.unwrap()},
-        storage: if modification.storage.is_none() {PathBuf::from(&config.storage)} else {PathBuf::from(modification.storage.as_ref().unwrap())},
+        ip: modification.ip.unwrap_or(config.ip),
+        port: modification.port.unwrap_or(config.port),
+        meta_only: modification.meta_only.unwrap_or(config.meta_only),
+        storage: modification.storage.as_ref().unwrap_or(&PathBuf::from(config.storage.clone())).to_path_buf(),
         monitor: Vec::new(),
     };
 
@@ -76,7 +79,7 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
         Some(path_buf) => {
             // Check that it does not already exist
             let idx = new_monitoring.iter().position(|x| *x == *path_buf);
-            if let Some(idx) = idx {
+            if let Some(_) = idx {
                 eprintln!("Path to add provided already exists in the existing monitoring configuration: {}", path_buf.display());
             } else {
                 new_monitoring.push(PathBuf::from(path_buf));

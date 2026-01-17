@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, Metadata}, io::{self, Write}, net::{IpAddr, SocketAddr}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}
+    fs::{self, Metadata}, io::Write, net::{IpAddr, SocketAddr}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}
 };
 use rusty_monitor::FileData;
 
@@ -44,7 +44,7 @@ pub struct ForwarderConfig {
     pub monitor: Vec<TargetFile>,
 }
 
-pub struct Forwarder { // TODO: ip, meta_only and port specification
+pub struct Forwarder {
     forwarder_config: ForwarderConfig,
     send_queue: Vec<FileData>,
 }
@@ -56,24 +56,6 @@ impl Forwarder {
             forwarder_config,
             send_queue: Vec::new(),
         }
-    }
-
-    /// Adds `target_file` to `monitoring` in the `Forwarder` struct
-    ///
-    /// The list of target files in `monitoring` will be monitored
-    pub fn add_monitoring_of(&mut self, target_file: TargetFile) -> io::Result<()> {
-        // Check that the file path is valid and that it is a file (not a directory)
-        let path = target_file.path_buf.as_path();
-        let metadata = fs::metadata(path)?; // Any errors can be raised
-        if !metadata.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("Path provided is not to a file: {:?}", path),
-            ));
-        }
-
-        self.forwarder_config.monitor.push(target_file);
-        Ok(())
     }
 
     /// Returns the last `modified` and `accessed` times for a provided file `path`.
@@ -143,13 +125,16 @@ impl Forwarder {
                 }
 
                 if same {
-                    let data = match fs::read(path) {
-                        Ok(data) => data,
-                        Err(err) => {
-                            eprintln!("Error reading data for {:?}: {}", path, err);
-                            continue 'file_reading;
+                    // Read the contents of the file but only if the configuration is not to send only the meta data
+                    let data = if self.forwarder_config.meta_only {
+                            match fs::read(path) {
+                            Ok(data) => data,
+                            Err(err) => {
+                                eprintln!("Error reading data for {:?}: {}", path, err);
+                                continue 'file_reading;
+                            }
                         }
-                    };
+                    } else { Vec::new() };
 
                     self.send_queue.push(FileData {
                         file_path: path.to_path_buf(),

@@ -72,21 +72,25 @@ pub fn listen(listen_config: ListenConfig) -> io::Result<()> {
         metadata_wtr.serialize(metadata_row)?;
         metadata_wtr.flush()?;
 
-        // Store the transferred file
-        if let Some(original_file_name) = file_data.file_path.file_name() {
-            // Create path to file locally to be stored
-            let mut file_path = dir.to_owned();
-            file_path.push(original_file_name);
-            let file = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .open(file_path)?;
-
-            // Write data to the file
-            let mut file_wtr = BufWriter::new(file);
-            file_wtr.write_all(&file_data.data)?;
-        } else {
-            println!("Original file name was 'none' and could not be stored")
+        // Check if the file content was transferred and if nothing was, a local copy will not be stored - could be because the forwarder is configured to send metadata only
+        if file_data.data.len() > 0 {
+            // Store the transferred file
+            if let Some(original_file_name) = file_data.file_path.file_name() {
+                // Create path to file locally to be stored
+                let mut file_path = dir.to_owned();
+                file_path.push(original_file_name);
+                let file = OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(file_path)?;
+    
+                // Write data to the file
+                let mut file_wtr = BufWriter::new(file);
+                file_wtr.write_all(&file_data.data)?;
+            } else {
+                println!("Original file name was 'none' and could not be stored")
+            }
         }
 
         println!("{:?}", file_data);

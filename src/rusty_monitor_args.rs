@@ -56,7 +56,6 @@ impl Monitor {
     pub const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     pub const DEFAULT_PORT: u16 = 8000;
     pub const DEFAULT_META_ONLY: bool = false;
-    pub const DEFAULT_MONITOR: Vec<PathBuf> = Vec::new();   // Not currently used
 }
 
 #[derive(Debug, Args)]
@@ -100,8 +99,12 @@ pub struct Create {
     #[arg(short, long, default_value_t=IpAddr::V4(Ipv4Addr::LOCALHOST))] // TODO: implement but make sure that if ip is specified as an argument, it overwrites this
     pub ip: IpAddr,
 
+    /// Only the metadata of the file should be sent to the listener by the monitor
+    #[arg(short, long, default_value_t=false)]
+    pub meta_only: bool,
+
     /// Specify a default path to the directory where received data is stored
-    #[arg(short, long, default_value = "listener")] // TODO: implement
+    #[arg(short, long, default_value = "listener")]
     pub storage: PathBuf,
 }
 
@@ -110,21 +113,25 @@ pub struct Create {
 pub struct Modify { // TODO: print current configuration if no arguments are provided
     /// Add file path to list of files to be monitored
     #[arg(short, long)]
-    pub add_monitoring: Option<PathBuf>,
+    pub add_monitoring: Option<PathBuf>, // TODO: make list and handle the list
 
     /// Remove file path from the list of files to be monitored
     #[arg(short, long)]
-    pub remove_monitoring: Option<PathBuf>,
+    pub remove_monitoring: Option<PathBuf>, // TODO: make list and handle the list
 
     /// Specify a default port to send to when in monitor mode and receive from when in listen mode
     #[arg(short, long)] // TODO: implement but make sure that if port is specified as an argument, it overwrites this
     pub port: Option<u16>,
 
     /// Specify a default IP address to send to when in monitor mode
-    #[arg(short, long)] // TODO: implement but make sure that if ip is specified as an argument, it overwrites this
+    #[arg(short, long)]
     pub ip: Option<IpAddr>,
 
+    /// Only the metadata of the file should be sent to the listener by the monitor
+    #[arg(short, long)]
+    pub meta_only: Option<bool>,
+
     /// Specify a default path to the directory where received data is stored
-    #[arg(short, long, default_value = "listener")] // TODO: implement
+    #[arg(short, long)] // TODO: implement (listener should use this value)
     pub storage: Option<PathBuf>,
 }
