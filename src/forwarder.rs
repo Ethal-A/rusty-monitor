@@ -126,7 +126,7 @@ impl Forwarder {
 
                 if same {
                     // Read the contents of the file but only if the configuration is not to send only the meta data
-                    let data = if self.forwarder_config.meta_only {
+                    let data = if !self.forwarder_config.meta_only {
                             match fs::read(path) {
                             Ok(data) => data,
                             Err(err) => {
