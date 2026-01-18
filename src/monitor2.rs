@@ -1,6 +1,6 @@
 use std::{ffi::{OsStr, OsString}, fs::{self, OpenOptions}, io::{self, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}};
 
-use serde::{Deserialize, Serialize};
+use rusty_monitor::FileDetails;
 
 /// A file to be monitored
 #[derive(Debug)]
@@ -10,6 +10,7 @@ pub struct MonitoredFile {
 }
 
 impl MonitoredFile {
+    /// Creates a new instance of `MonitoredFile` with the provided `path_buf`
     pub fn new(path_buf: PathBuf) -> Self {
         Self {
             path_buf: path_buf,
@@ -21,7 +22,10 @@ impl MonitoredFile {
     ///
     /// Returns `true` if `last_edited` is `None`
     pub fn check_needs_update(&self, date: SystemTime) -> bool {
-        if let Some(needs_updating) = self.last_edited { date > needs_updating } else { false }
+        match self.last_edited {
+            Some(time) => date > time,
+            None => true,
+        }
     }
 
     /// Updates a the `MonitoredFile` `last_edited` field
@@ -36,8 +40,9 @@ impl MonitoredFile {
     }
 }
 
-/// Configuration of the `Monitor`
-pub struct MonitorConfig {
+/// Configuration of the `Forwarder`
+#[derive(Debug)]
+pub struct ForwarderConfig {
     pub ip: IpAddr,
     pub port: u16,
     pub meta_only: bool,                        // Whether to send only the metadata or not
@@ -47,34 +52,21 @@ pub struct MonitorConfig {
     pub monitoring_list: Vec<MonitoredFile>,
 }
 
-/// This struct represents metadata and other information (such as whether only the metadata was sent)
-/// about the file that is being sent and stored.
-#[derive(Serialize, Deserialize)]
-pub struct FileDetails {
-    pub file_path: PathBuf,
-    pub file_name: OsString,
-    pub file_size: u64,
-    pub file_created_time: SystemTime,
-    pub file_last_modified_time: SystemTime,
-    pub file_last_accessed_time: SystemTime,
-    pub meta_only: bool,
-}
-
-pub struct Monitor {
-    monitor_config: MonitorConfig,
+pub struct Forwarder {
+    forwarder_config: ForwarderConfig,
     send_queue: Vec<PathBuf>,
 }
 
-impl Monitor {
-    /// Return an instance of `Monitor` using `monitor_config`.
-    pub fn form(monitor_config: MonitorConfig) -> Self {
-        Monitor { monitor_config: monitor_config, send_queue: Vec::new() }
+impl Forwarder {
+    /// Return an instance of `Forwarder` using `forwarder_config`.
+    pub fn form(forwarder_config: ForwarderConfig) -> Self {
+        Forwarder { forwarder_config, send_queue: Vec::new() }
     }
 
     /// Goes through the list of monitored files and fills the send queue.
     /// with files that need to be read and sent.
     pub fn fill_send_queue(&mut self) {
-        'file_checking: for monitored_file in &mut self.monitor_config.monitoring_list {
+        'file_checking: for monitored_file in &mut self.forwarder_config.monitoring_list {
             let path_buf = &monitored_file.path_buf;
 
             // Check that the file path exists
@@ -106,8 +98,8 @@ impl Monitor {
                 let mut last_size = metadata.len();
                 let mut same_size = false;
 
-                'change_checking: for _ in 0..self.monitor_config.file_change_checker_limit {
-                    thread::sleep(Duration::from_millis(self.monitor_config.file_change_checker_ms));
+                'change_checking: for _ in 0..self.forwarder_config.file_change_checker_limit {
+                    thread::sleep(Duration::from_millis(self.forwarder_config.file_change_checker_ms));
                     match fs::metadata(path_buf) {
                         Ok(metadata) => {
                             same_size = metadata.len() == last_size;
@@ -124,12 +116,15 @@ impl Monitor {
                 }
 
                 if same_size {
-                    // If the file path is not already in the send queue, add it
+                    // If the file path is not already in the send queue, add it to avoid sending the same file multiple times
                     if !self.send_queue.contains(path_buf) {
                         self.send_queue.push(path_buf.clone());
                     }
+
+                    // Update the file last modified time to avoid attempting to send it again before the file is updated
+                    monitored_file.update_last_edited(file_last_modified_time);
                 } else {
-                    eprintln!("Error timed out waiting {}ms for the following the following file at path {} to stop changing", self.monitor_config.file_change_checker_ms * self.monitor_config.file_change_checker_limit, path_buf.display());
+                    eprintln!("Error timed out waiting {}ms for the following the following file at path {} to stop changing", self.forwarder_config.file_change_checker_ms * self.forwarder_config.file_change_checker_limit, path_buf.display());
                     continue 'file_checking;
                 }
             }
@@ -148,7 +143,7 @@ impl Monitor {
             file_created_time: metadata.created()?,
             file_last_modified_time: metadata.modified()?,
             file_last_accessed_time: metadata.accessed()?,
-            meta_only: self.monitor_config.meta_only,
+            meta_only: self.forwarder_config.meta_only,
         })
     }
 
@@ -172,7 +167,8 @@ impl Monitor {
 
         // Begin by reading the file file details and seralising it to be sent over the stream
         let file_details = self.get_file_details(path)?;
-        let serialized_file_details = serde_json::to_string(&file_details)?;
+        let mut serialized_file_details = serde_json::to_string(&file_details)?;
+        serialized_file_details.push('\n');     // Without adding this new line the sent data does not match the format expected
         stream.write_all(serialized_file_details.as_bytes())?;
 
         // Only send the file data if the mode is not meta only
@@ -182,7 +178,7 @@ impl Monitor {
                 .read(true)
                 .open(path)?;
             let mut reader = BufReader::new(file);
-            let mut buffer = vec![0_u8; self.monitor_config.sending_buffer_size_bytes];
+            let mut buffer = vec![0_u8; self.forwarder_config.sending_buffer_size_bytes];
             let mut bytes_sent = 0;
             while bytes_sent < file_details.file_size {
                 let bytes_read = reader.read(&mut buffer)?;
@@ -193,7 +189,7 @@ impl Monitor {
                     eprintln!("Warning: unexpected end of file when reading and sending: {}", path.display());
                     break;
                 }
-                stream.write_all(&mut buffer)?;
+                stream.write_all(&mut buffer[..bytes_read])?;   // Avoids writing null values
             }
         }
 
@@ -214,14 +210,15 @@ impl Monitor {
         let path_buf = if let Some(path) = self.send_queue.pop() { path } else { return Ok(()) };
 
         // Create a socket and attempt to send
-        let socket = SocketAddr::new(self.monitor_config.ip, self.monitor_config.port);
+        let socket = SocketAddr::new(self.forwarder_config.ip, self.forwarder_config.port);
         match self.send(&path_buf, socket) {
             Ok(_) => {
-                println!("Successfully sent file data at {} to IP {} on port {}", path_buf.display(), self.monitor_config.ip, self.monitor_config.port);
+                println!("Successfully sent file data at {} to IP {} on port {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port);
                 return Ok(());
             },
             Err(err) => {
-                return Err(io::Error::new(err.kind(), format!("Error sending file data at {} to IP {} on port {}: {}", path_buf.display(), self.monitor_config.ip, self.monitor_config.port, err)));
+                self.send_queue.push(path_buf.clone());
+                return Err(io::Error::new(err.kind(), format!("Error sending file data at {} to IP {} on port {}: {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port, err)));
             }
         }
     }

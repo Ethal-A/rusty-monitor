@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io::{self, BufReader, BufWriter, Read}, net::{IpAddr}, path::PathBuf, time::SystemTime
+    ffi::OsString, fs, io::{self, BufReader, BufWriter, Read}, net::IpAddr, path::PathBuf, time::SystemTime
 };
 
 /// File data to be sent to the receiver
@@ -10,6 +10,19 @@ pub struct FileData {
     pub data: Vec<u8>,
     pub accessed: SystemTime,
     pub modified: SystemTime,
+}
+
+/// This struct represents metadata and other information (such as whether only the metadata was sent)
+/// about the file that is being sent and stored.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct FileDetails {
+    pub file_path: PathBuf,
+    pub file_name: OsString,
+    pub file_size: u64,
+    pub file_created_time: SystemTime,
+    pub file_last_modified_time: SystemTime,
+    pub file_last_accessed_time: SystemTime,
+    pub meta_only: bool,                        // It is important to include this to let the listener know if it should expect file data
 }
 
 /// Configuration for the program

@@ -50,7 +50,7 @@ pub struct Forwarder {
 }
 
 impl Forwarder {
-    /// Creates an instance of `Forwarder` from a `Monitor`
+    /// Creates an instance of `Forwarder` from the provided `forwarder_config`
     pub fn from(forwarder_config: ForwarderConfig) -> Self {
         Self {
             forwarder_config,
