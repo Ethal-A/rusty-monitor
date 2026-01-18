@@ -8,6 +8,7 @@ use rusty_monitor_args::*;
 mod rusty_monitor_args;
 mod forwarder;
 mod listener;
+mod monitor2;
 
 fn main() -> io::Result<()> {
     let args = RustyMonitorArgs::parse();
