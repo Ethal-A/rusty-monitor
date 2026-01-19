@@ -1,11 +1,12 @@
-use std::{ffi::OsString, fs::{self, File, OpenOptions}, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream}, path::PathBuf};
+use std::{ffi::OsString, fs::{self, OpenOptions}, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream}, path::PathBuf, time::Duration};
 
 use chrono::{DateTime, Utc};
+use indicatif::{ProgressBar, ProgressStyle};
 use rusty_monitor::FileDetails;
 use serde::Serialize;
 
 const METADATA_FILE_NAME: &str = "metadata.csv";
-const RECEIVING_FILE_EXTENSION: &str = ".part";
+const RECEIVING_FILE_EXTENSION: &str = "part";
 
 /// This struct represents metadata and other information (such as whether only the metadata was sent)
 /// about the file that is being sent and stored.
@@ -89,7 +90,22 @@ impl Listener {
     /// store the content inside the provided `file`.
     /// 
     /// Will return an error if unsuccessful
-    fn read_stream_and_write_file(&self, reader: &mut BufReader<&TcpStream>, file: &mut File, file_size: u64) -> io::Result<()> {
+    fn read_stream_and_write_file(&self, reader: &mut BufReader<&TcpStream>, path: &PathBuf, file_size: u64) -> io::Result<()> {
+        // Create a progress bar to provide user feedback
+        let progress_bar = ProgressBar::new(file_size)
+            .with_message(format!("Receiving and storing {}", path.display()))
+            .with_style(
+                ProgressStyle::with_template("[{elapsed_precise}] [{bar:50}] {pos}/{len} bytes received: {msg}").unwrap_or(ProgressStyle::default_bar())
+                    .progress_chars("##-")
+            );
+
+        // Open the file to write to
+        let mut file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&path)?;
+
         let mut buffer = vec![0_u8; self.listener_config.receiving_buffer_size_bytes];
         let mut bytes_received = 0;
         while bytes_received < file_size {
@@ -102,7 +118,11 @@ impl Listener {
             }
             
             file.write_all(&buffer[..bytes_read])?;
+
+            // Increment progress bar to provide user feedback
+            progress_bar.inc(bytes_read.try_into().unwrap_or(0));
         }
+        progress_bar.finish_with_message(format!("Received and stored file {}", path.display()));
 
         file.flush()?;  // Ensure all data is written from the buffer
         Ok(())
@@ -124,6 +144,17 @@ impl Listener {
     /// aGVsbG8gd29ybGQ= represents the file data </br>
     /// with a new line between the two.
     fn receive(&self, stream: &TcpStream, socket: &SocketAddr) -> io::Result<()> {
+        // Important to set non-blocking on the stream as otherwise progress bars and user feedback cause blocking events that cause errors
+        stream.set_nonblocking(false)?;
+
+        // The spinner is intended to provide user feedback
+        let progress_spinner = ProgressBar::new_spinner()
+            .with_message(format!("Receiving metadata of from {}", socket))
+            .with_style(
+                ProgressStyle::with_template("[{elapsed_precise}] {msg}").unwrap_or(ProgressStyle::default_spinner())
+            );
+        progress_spinner.enable_steady_tick(Duration::from_millis(100));
+
         // Wrap the stream in a bufferred reader to handle incremental reading
         let mut reader = BufReader::new(stream);
 
@@ -132,20 +163,19 @@ impl Listener {
         reader.read_line(&mut file_details_line)?;
         let file_details = serde_json::from_str::<FileDetails>(&file_details_line)?;
 
+        // Finish the spinner to provide user feedback
+        progress_spinner.finish_with_message(format!("Received metadata of {} from {}", file_details.file_path.display(), socket));
+
         // Receive the rest of the file data, checking if the metadata only is being expected
         let mut successful_writing = false;
         if !file_details.meta_only {
-            // Open a file to write to
+            // Create apath to the file
             let mut path = self.listener_config.storage.clone();
             path.push(&file_details.file_path);
             path.add_extension(RECEIVING_FILE_EXTENSION);    // Indicates that the file being received is partial and still being received (also avoid overwriting existing file if unsuccessful)
-            let mut file = OpenOptions::new()
-                .create(true)
-                .truncate(true)
-                .write(true)
-                .open(&path)?;
 
-            match self.read_stream_and_write_file(&mut reader, &mut file, file_details.file_size) {
+
+            match self.read_stream_and_write_file(&mut reader, &path, file_details.file_size) {
                 Ok(_) => {
                     let mut new_path = self.listener_config.storage.clone();
                     new_path.push(&file_details.file_path);
@@ -170,6 +200,14 @@ impl Listener {
         }
 
         if successful_writing {
+            // The spinner is intended to provide user feedback
+            let progress_spinner = ProgressBar::new_spinner()
+                .with_message(format!("Storing metadata and renaming partial file of {} from {}", file_details.file_name.display(), socket))
+                .with_style(
+                    ProgressStyle::with_template("[{elapsed_precise}] {msg}").unwrap_or(ProgressStyle::default_spinner())
+                );
+            progress_spinner.enable_steady_tick(Duration::from_millis(100));
+
             // Open the metdata file to write to it
             let mut metdata_file_path = PathBuf::from(&self.listener_config.storage);
             metdata_file_path.push(METADATA_FILE_NAME);
@@ -190,7 +228,7 @@ impl Listener {
             let file_last_accessed_time: DateTime<Utc> = file_details.file_last_accessed_time.into();
             let row = MetdataRow {
                 file_path: file_details.file_path,
-                file_name: file_details.file_name,
+                file_name: file_details.file_name.clone(),  // Cloned so it can be used in user feedback as part of the progress spinner
                 file_size: file_details.file_size,
                 file_created_time: format!("{}", file_created_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
                 file_last_modified_time: format!("{}", file_last_modified_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
@@ -204,6 +242,9 @@ impl Listener {
                 .from_writer(metadata_file);
             metadata_wtr.serialize(&row)?;
             metadata_wtr.flush()?;
+
+            // Finish the spinner to provide user feedback
+            progress_spinner.finish_with_message(format!("Stored metadata and renamed partial file of {} from {}", file_details.file_name.display(), socket));
         }
 
         Ok(())

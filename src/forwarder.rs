@@ -1,5 +1,6 @@
 use std::{ffi::{OsStr, OsString}, fs::{self, OpenOptions}, io::{self, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}};
 
+use indicatif::{ProgressBar, ProgressStyle};
 use rusty_monitor::FileDetails;
 
 /// A file to be monitored
@@ -165,14 +166,33 @@ impl Forwarder {
         // Establish a TCP connection to send everything
         let mut stream = TcpStream::connect(socket)?;
 
+        // The spinner is intended to provide user feedback
+        let progress_spinner = ProgressBar::new_spinner()
+            .with_message(format!("Reading and sending metadata of {} to {}", path.display(), socket))
+            .with_style(
+                ProgressStyle::with_template("[{elapsed_precise}] {msg}").unwrap_or(ProgressStyle::default_spinner())
+            );
+        progress_spinner.enable_steady_tick(Duration::from_millis(100));
+
         // Begin by reading the file file details and seralising it to be sent over the stream
         let file_details = self.get_file_details(path)?;
         let mut serialized_file_details = serde_json::to_string(&file_details)?;
         serialized_file_details.push('\n');     // Without adding this new line the sent data does not match the format expected
         stream.write_all(serialized_file_details.as_bytes())?;
 
+        // Finish the spinner to provide user feedback
+        progress_spinner.finish_with_message(format!("Sent metadata of {} to {}", path.display(), socket));
+
         // Only send the file data if the mode is not meta only
         if !file_details.meta_only {
+            // Create a progress bar to provide user feedback
+            let progress_bar = ProgressBar::new(file_details.file_size)
+                .with_message(format!("Reading and sending {} to {}", file_details.file_path.display(), socket))
+                .with_style(
+                    ProgressStyle::with_template("[{elapsed_precise}] [{bar:50}] {pos}/{len} bytes sent: {msg}").unwrap_or(ProgressStyle::default_bar())
+                        .progress_chars("##-")
+                );
+
             // Begin sending the file data one buffer at a time
             let file = OpenOptions::new()
                 .read(true)
@@ -190,7 +210,11 @@ impl Forwarder {
                     break;
                 }
                 stream.write_all(&mut buffer[..bytes_read])?;   // Avoids writing null values
+
+                // Increment progress bar to provide user feedback
+                progress_bar.inc(bytes_read.try_into().unwrap_or(0));
             }
+            progress_bar.finish_with_message(format!("Sent file data from file at {} to {}", file_details.file_name.display(), socket));
         }
 
         stream.flush()?;    // Ensure all data is sent from the buffer
