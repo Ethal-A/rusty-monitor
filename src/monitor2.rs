@@ -71,7 +71,7 @@ impl Forwarder {
 
             // Check that the file path exists
             if !path_buf.exists() {
-                eprintln!("Could not find file at path {}", path_buf.display());
+                eprintln!("Error: Could not find file at path {}", path_buf.display());
                 continue 'file_checking;
             }
 
@@ -204,21 +204,23 @@ impl Forwarder {
     /// the processing is successful or not to ensure that the program does not get stuck on the same
     /// file.
     /// 
-    /// Will return an error if unsuccessful.
-    pub fn process_next_in_queue(&mut self) -> io::Result<()>{
+    /// Will return an false if unsuccessful and true if there is nothing in the queue or the next item
+    /// is processed successfully.
+    pub fn process_next_in_queue(&mut self) -> bool {
         // Retrieve the next item in the queue if available otherwise just return
-        let path_buf = if let Some(path) = self.send_queue.pop() { path } else { return Ok(()) };
+        let path_buf = if let Some(path) = self.send_queue.pop() { path } else { return true; };
 
         // Create a socket and attempt to send
         let socket = SocketAddr::new(self.forwarder_config.ip, self.forwarder_config.port);
         match self.send(&path_buf, socket) {
             Ok(_) => {
-                println!("Successfully sent file data at {} to IP {} on port {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port);
-                return Ok(());
+                println!("Successfully sent file data from path {} to IP {} on port {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port);
+                return true;
             },
             Err(err) => {
                 self.send_queue.push(path_buf.clone());
-                return Err(io::Error::new(err.kind(), format!("Error sending file data at {} to IP {} on port {}: {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port, err)));
+                eprintln!("Error sending file data at {} to IP {} on port {}: {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port, err);
+                return false;
             }
         }
     }

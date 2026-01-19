@@ -5,6 +5,8 @@ use std::{
 
 use clap::{ArgAction, Args, Parser, Subcommand};
 
+use crate::monitor2::MonitoredFile;
+
 #[derive(Parser, Debug)]
 #[command(author, version, long_about = None)]
 pub struct RustyMonitorArgs {
@@ -49,6 +51,18 @@ pub struct Monitor {
     /// List of paths to monitor
     #[arg(short, long, num_args=1..)]
     pub monitor: Option<Vec<PathBuf>>,
+
+    /// The millisecond delay between checks of the file size up to the file change checker limit to ensure it has stopped updating
+    #[arg(short='c', long)]
+    pub file_change_checker_ms: Option<u64>,
+
+    /// The number of times the file size will be checked to ensure the file has stopped updating, if the file is still updating the monitor will return to the file later
+    #[arg(short='l', long)]
+    pub file_change_checker_limit: Option<u64>,
+
+    /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
+    #[arg(short, long)]
+    pub buffer_size_bytes: Option<usize>,
 }
 
 /// Provides default values which can be used elsewhere
@@ -56,6 +70,10 @@ impl Monitor {
     pub const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     pub const DEFAULT_PORT: u16 = 8000;
     pub const DEFAULT_META_ONLY: bool = false;
+    pub const DEFAILT_FILE_CHANGE_CHECKER_MS: u64 = 100;
+    pub const DEFAULT_FILE_CHANGE_CHECKER_LIMIT: u64 = 30;
+    pub const DEFAULT_SENDING_BUFFER_SIZE_BYTES: usize = 64 * 1024;
+    pub const DEFAULT_MONITORING_LIST: Vec<MonitoredFile> = Vec::new();
 }
 
 #[derive(Debug, Args)]
@@ -67,17 +85,22 @@ pub struct Listen {
     /// Path to directory where metadata and incoming files should be stored
     #[arg(short, long)]
     pub storage: Option<PathBuf>,
+
+    /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
+    #[arg(short, long)]
+    pub buffer_size_bytes: Option<usize>,
 }
 
 impl Listen {
     pub const DEFAULT_PORT: u16 = 8000;
     pub const DEFAULT_STORAGE: &str = "listener";
+    pub const DEFAULT_RECEIVING_BUFFER_SIZE_BYTES: usize = 64 * 1024; // 64KB
 }
 
 #[derive(Debug, Args)]
 pub struct Config {
     #[clap(subcommand)]
-    pub config_command: ConfigCommand
+    pub config_command: ConfigCommand,
 }
 
 #[derive(Debug, Subcommand)]
@@ -92,20 +115,32 @@ pub enum ConfigCommand {
 #[derive(Debug, Args)]
 pub struct Create {
     /// Specify a default port to send to when in monitor mode and receive from when in listen mode
-    #[arg(short, long, default_value_t = 8000)] // TODO: implement but make sure that if port is specified as an argument, it overwrites this
+    #[arg(short, long, default_value_t = Listen::DEFAULT_PORT)]
     pub port: u16,
 
     /// Specify a default IP address to send to when in monitor mode
-    #[arg(short, long, default_value_t=IpAddr::V4(Ipv4Addr::LOCALHOST))] // TODO: implement but make sure that if ip is specified as an argument, it overwrites this
+    #[arg(short, long, default_value_t=IpAddr::V4(Ipv4Addr::LOCALHOST))]
     pub ip: IpAddr,
 
     /// Only the metadata of the file should be sent to the listener by the monitor
-    #[arg(short, long, default_value_t=false)]
+    #[arg(short, long, default_value_t=Monitor::DEFAULT_META_ONLY)]
     pub meta_only: bool,
 
     /// Specify a default path to the directory where received data is stored
-    #[arg(short, long, default_value = "listener")]
+    #[arg(short, long, default_value = Listen::DEFAULT_STORAGE)]
     pub storage: PathBuf,
+
+    /// The millisecond delay between checks of the file size up to the file change checker limit to ensure it has stopped updating
+    #[arg(short='c', long, default_value_t = Monitor::DEFAILT_FILE_CHANGE_CHECKER_MS)]
+    pub file_change_checker_ms: u64,
+
+    /// The number of times the file size will be checked to ensure the file has stopped updating, if the file is still updating the monitor will return to the file later
+    #[arg(short='l', long, default_value_t = Monitor::DEFAULT_FILE_CHANGE_CHECKER_LIMIT)]
+    pub file_change_checker_limit: u64,
+
+    /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
+    #[arg(short, long, default_value_t = Monitor::DEFAULT_SENDING_BUFFER_SIZE_BYTES)]
+    pub buffer_size_bytes: usize,
 }
 
 #[derive(Debug, Args)]
@@ -120,7 +155,7 @@ pub struct Modify { // TODO: print current configuration if no arguments are pro
     pub remove_monitoring: Option<PathBuf>, // TODO: make list and handle the list
 
     /// Specify a default port to send to when in monitor mode and receive from when in listen mode
-    #[arg(short, long)] // TODO: implement but make sure that if port is specified as an argument, it overwrites this
+    #[arg(short, long)]
     pub port: Option<u16>,
 
     /// Specify a default IP address to send to when in monitor mode
@@ -132,6 +167,18 @@ pub struct Modify { // TODO: print current configuration if no arguments are pro
     pub meta_only: Option<bool>,
 
     /// Specify a default path to the directory where received data is stored
-    #[arg(short, long)] // TODO: implement (listener should use this value)
+    #[arg(short, long)]
     pub storage: Option<PathBuf>,
+
+    /// The millisecond delay between checks of the file size up to the file change checker limit to ensure it has stopped updating
+    #[arg(short='c', long)]
+    pub file_change_checker_ms: Option<u64>,
+
+    /// The number of times the file size will be checked to ensure the file has stopped updating, if the file is still updating the monitor will return to the file later
+    #[arg(short='l', long)]
+    pub file_change_checker_limit: Option<u64>,
+
+    /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
+    #[arg(short, long)]
+    pub buffer_size_bytes: Option<usize>,
 }

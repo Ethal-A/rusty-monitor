@@ -1,6 +1,5 @@
 use clap::Parser;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use rusty_monitor::{RustyMonitorConfig, RustyMonitorConfigModification, create_config, get_config, modify_config};
 use rusty_monitor_args::*;
@@ -32,7 +31,10 @@ fn main() -> io::Result<()> {
                         port: create_args.port,
                         meta_only: create_args.meta_only,
                         storage: create_args.storage,
-                        monitor: Vec::new()
+                        monitor: Vec::new(),
+                        file_change_checker_ms: create_args.file_change_checker_ms,
+                        file_change_checker_limit: create_args.file_change_checker_limit,
+                        buffer_size_bytes: create_args.buffer_size_bytes,
                     }, &args.config)?;
                     return Ok(());
                 },
@@ -48,7 +50,10 @@ fn main() -> io::Result<()> {
                                 storage: modify_args.storage,
                                 add_monitoring: modify_args.add_monitoring,
                                 meta_only: modify_args.meta_only,
-                                remove_monitoring: modify_args.remove_monitoring
+                                remove_monitoring: modify_args.remove_monitoring,
+                                file_change_checker_ms: modify_args.file_change_checker_ms,
+                                file_change_checker_limit: modify_args.file_change_checker_limit,
+                                buffer_size_bytes: modify_args.buffer_size_bytes,
                             }),
                         &args.config)?;
                     return Ok(());
@@ -56,103 +61,77 @@ fn main() -> io::Result<()> {
             }
         },
         Mode::Monitor(monitor_args) => {
-            // TODO: use argument
-            println!("monitor args: {:?}", &monitor_args);
+            // Configuration preference are arguments > configuration file > default
+            let mut forwarder_config = ForwarderConfig {
+                ip: Monitor::DEFAULT_IP,
+                port: Monitor::DEFAULT_PORT,
+                meta_only: Monitor::DEFAULT_META_ONLY,
+                file_change_checker_ms: Monitor::DEFAILT_FILE_CHANGE_CHECKER_MS,
+                file_change_checker_limit: Monitor::DEFAULT_FILE_CHANGE_CHECKER_LIMIT,
+                sending_buffer_size_bytes: Monitor::DEFAULT_SENDING_BUFFER_SIZE_BYTES,
+                monitoring_list: Monitor::DEFAULT_MONITORING_LIST,
+            };
 
-            let mut monitoring_list = Vec::new();
-            if monitor_args.monitor.is_some() {
-                monitoring_list = monitor_args.monitor.unwrap().iter().map(|path_buf| MonitoredFile::new(path_buf.to_path_buf())).collect();
+            // Apply configuration file if relevant
+            if !args.no_config {
+                let config_file_content = get_config(&args.config)?;
+                forwarder_config.ip = config_file_content.ip;
+                forwarder_config.port = config_file_content.port;
+                forwarder_config.meta_only = config_file_content.meta_only;
+                forwarder_config.monitoring_list = config_file_content.monitor.iter().map(|path_buf| MonitoredFile::new(PathBuf::from(path_buf))).collect();
+                forwarder_config.file_change_checker_ms = config_file_content.file_change_checker_ms;
+                forwarder_config.file_change_checker_limit = config_file_content.file_change_checker_limit;
+                forwarder_config.sending_buffer_size_bytes = config_file_content.buffer_size_bytes;
             }
 
-            println!("monitor list: {:?}", &monitoring_list);
+            // Apply arguments if relevant
+            forwarder_config.ip = if let Some(ip) = monitor_args.ip { ip } else { forwarder_config.ip };
+            forwarder_config.port = if let Some(port) = monitor_args.port { port } else { forwarder_config.port };
+            forwarder_config.meta_only = if let Some(meta_only) = monitor_args.meta_only { meta_only } else { forwarder_config.meta_only };
+            forwarder_config.monitoring_list = if let Some(monitor) = monitor_args.monitor
+                { monitor.iter().map(|path_buf| MonitoredFile::new(PathBuf::from(path_buf))).collect() } else { forwarder_config.monitoring_list };
+            forwarder_config.file_change_checker_ms = if let Some(file_change_checker_ms) = monitor_args.file_change_checker_ms { file_change_checker_ms } else { forwarder_config.file_change_checker_ms };
+            forwarder_config.file_change_checker_limit = if let Some(file_change_checker_limit) = monitor_args.file_change_checker_limit { file_change_checker_limit } else { forwarder_config.file_change_checker_limit };
+            forwarder_config.sending_buffer_size_bytes = if let Some(buffer_size_bytes) = monitor_args.buffer_size_bytes { buffer_size_bytes } else { forwarder_config.sending_buffer_size_bytes };
 
-            let forwarder_config = ForwarderConfig {
-                ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
-                port: 8000,
-                meta_only: false,
-                file_change_checker_ms: 100,
-                file_change_checker_limit: 3 * 10 ^ 3,
-                sending_buffer_size_bytes: 64 * 1024,
-                monitoring_list: monitoring_list,
-            };
+            // Setup forwarder to monitor the files provided
             let mut forwarder = Forwarder::form(forwarder_config);
 
+            // Enter infinite loop of monitoring the files
             loop {
                 forwarder.fill_send_queue();
-                forwarder.process_next_in_queue()?;
+                forwarder.process_next_in_queue();
             }
-
-
-            // // Configuration preference are arguments > configuration file > default
-            // let mut forwarder_config = ForwarderConfig {
-            //     ip: Monitor::DEFAULT_IP,
-            //     port: Monitor::DEFAULT_PORT,
-            //     meta_only: Monitor::DEFAULT_META_ONLY,
-            //     monitor: Vec::new(),
-            // };
-
-            // // Apply configuration file if relevant
-            // if !args.no_config {
-            //     let config_file_content = get_config(&args.config)?;
-            //     forwarder_config.ip = config_file_content.ip;
-            //     forwarder_config.port = config_file_content.port;
-            //     forwarder_config.meta_only = config_file_content.meta_only;
-            //     forwarder_config.monitor = config_file_content.monitor.iter().map(|path_buf| TargetFile::new(PathBuf::from(path_buf))).collect();
-            // }
-
-            // // Apply arguments if relevant
-            // forwarder_config.ip = if let Some(ip) = monitor_args.ip { ip } else { forwarder_config.ip };
-            // forwarder_config.port = if let Some(port) = monitor_args.port { port } else { forwarder_config.port };
-            // forwarder_config.meta_only = if let Some(meta_only) = monitor_args.meta_only { meta_only } else { forwarder_config.meta_only };
-            // forwarder_config.monitor = if let Some(monitor) = monitor_args.monitor
-            //     { monitor.iter().map(|path_buf| TargetFile::new(PathBuf::from(path_buf))).collect() } else { forwarder_config.monitor };
-
-            // // Setup forwarder to monitor the files provided
-            // let mut forwarder = Forwarder::from(forwarder_config);
-
-            // // Infinite loop monitoring and forwarding data
-            // loop {
-            //     forwarder.fill_send_queue();
-            //     forwarder.pop_and_send();
-            // }
         },
-        Mode::Listen(ref listen_args) => {
-            // TODO: use argument
-            let listener_config = ListenerConfig {
-                port: 8000,
-                storage: PathBuf::from("Listener"),
-                receiving_buffer_size_bytes: 64 * 1024,
+        Mode::Listen(listen_args) => {
+            // Configuration preference are arguments > configuration file > default
+            let mut listener_config = ListenerConfig {
+                port: Listen::DEFAULT_PORT,
+                storage: PathBuf::from(Listen::DEFAULT_STORAGE),
+                receiving_buffer_size_bytes: Listen::DEFAULT_RECEIVING_BUFFER_SIZE_BYTES,
             };
 
-            let mut listener = Listener::from(listener_config)?;
-            loop {
-                listener.fill_receive_queue()?;
-                listener.process_next_in_queue()?;
+            // Apply configuration file if relevant
+            if !args.no_config {
+                let config_file_content = get_config(&args.config)?;
+                listener_config.port = config_file_content.port;
+                listener_config.storage = config_file_content.storage;
+                listener_config.receiving_buffer_size_bytes = config_file_content.buffer_size_bytes;
             }
 
-            // // Configuration preference are arguments > configuration file > default
-            // let mut listener_config = ListenConfig {
-            //     port: Listen::DEFAULT_PORT,
-            //     storage: PathBuf::from(Listen::DEFAULT_STORAGE),
-            // };
+            // Apply arguments if relevant
+            listener_config.port = if let Some(port) = listen_args.port { port } else { listener_config.port };
+            listener_config.storage = if let Some(storage) = &listen_args.storage { storage.to_path_buf() } else { listener_config.storage };
+            listener_config.receiving_buffer_size_bytes = if let Some(buffer_size_bytes) = listen_args.buffer_size_bytes { buffer_size_bytes } else { listener_config.receiving_buffer_size_bytes };
 
-            // // Apply configuration file if relevant
-            // if !args.no_config {
-            //     let config_file_content = get_config(&args.config)?;
-            //     listener_config.port = config_file_content.port;
-            //     listener_config.storage = config_file_content.storage;
-            // }
+            // Setup listener to receive incoming transfers of data
+            let mut listener = Listener::from(listener_config)?;
 
-            // // Apply arguments if relevant
-            // listener_config.port = if let Some(port) = listen_args.port { port } else { listener_config.port };
-            // listener_config.storage = if let Some(storage) = &listen_args.storage { storage.to_path_buf() } else { listener_config.storage };
-
-            // // Begin listening
-            // if let Err(err) = listen(listener_config) {
-            //     panic!("An error occurred whilst attempting to listen: {} ", err);
-            // }
+            // Enter infinite loop of listening and processing incoming connections
+            loop {
+                listener.fill_receive_queue();
+                listener.process_next_in_queue();
+            }
         }
     }
-
-    return Ok(());
 }

@@ -33,6 +33,9 @@ pub struct RustyMonitorConfig {
     pub storage: PathBuf,
     pub meta_only: bool,
     pub monitor: Vec<PathBuf>,
+    pub file_change_checker_ms: u64,
+    pub file_change_checker_limit: u64,
+    pub buffer_size_bytes: usize,
 }
 
 /// Modifications of the configuration for the program
@@ -44,6 +47,9 @@ pub struct RustyMonitorConfigModification {
     pub add_monitoring: Option<PathBuf>,
     pub meta_only: Option<bool>,
     pub remove_monitoring: Option<PathBuf>,
+    pub file_change_checker_ms: Option<u64>,
+    pub file_change_checker_limit: Option<u64>,
+    pub buffer_size_bytes: Option<usize>,
 }
 
 /// Generates a monitoring configuration file at `path_to_config` with the content `config`
@@ -68,6 +74,9 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
         meta_only: modification.meta_only.unwrap_or(config.meta_only),
         storage: modification.storage.as_ref().unwrap_or(&PathBuf::from(config.storage.clone())).to_path_buf(),
         monitor: Vec::new(),
+        file_change_checker_ms: modification.file_change_checker_ms.unwrap_or(config.file_change_checker_ms),
+        file_change_checker_limit: modification.file_change_checker_limit.unwrap_or(config.file_change_checker_limit),
+        buffer_size_bytes: modification.buffer_size_bytes.unwrap_or(config.buffer_size_bytes),
     };
 
     // To modify the vector of monitoring paths, a clone is created

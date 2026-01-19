@@ -62,19 +62,24 @@ impl Listener {
 
     /// Goes through the list of incoming traffic and will fill in the receive queue
     /// with incoming connections that need to be handled.
-    pub fn fill_receive_queue(&mut self) -> io::Result<()> {
+    /// 
+    /// Will return true if successful or there are no incoming connections and false
+    /// if it is unsuccessful.
+    pub fn fill_receive_queue(&mut self) -> bool {
         // Go through incoming streams and fill the receive queue
         loop {
             match self.tcp_listener.accept() {
                 Ok((stream, socket)) => {
                     println!("Receiving connection from {}", socket);
                     self.receive_queue.push((stream, socket));
+                    return true;
                 },
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {    // Only possible because listener is set to non-blocking, otherwise this will be an infinite loop
-                    return Ok(());
+                    return true;
                 },
                 Err(err) => {
-                    return Err(err);
+                    println!("Error accepting connection: {}", err);
+                    return false;
                 }
             }
         }
@@ -134,7 +139,6 @@ impl Listener {
             let mut path = self.listener_config.storage.clone();
             path.push(&file_details.file_path);
             path.add_extension(RECEIVING_FILE_EXTENSION);    // Indicates that the file being received is partial and still being received (also avoid overwriting existing file if unsuccessful)
-            println!("file opening {}", &path.display());
             let mut file = OpenOptions::new()
                 .create(true)
                 .truncate(true)
@@ -210,23 +214,25 @@ impl Listener {
     /// Will remove the latest item in the receive queue regardless of whether the processing is successful
     /// or not.
     /// 
-    /// Will return an error if unsuccessful.
-    pub fn process_next_in_queue(&mut self) -> io::Result<()> {
+    /// Will return an false if unsuccessful and true if there is nothing in the queue or the next item
+    /// is processed successfully
+    pub fn process_next_in_queue(&mut self) -> bool {
         // Retrieve the next item in the queue if available otherwise just return
         match self.receive_queue.pop() {
             Some((stream, socket)) => {
                 match self.receive(&stream, &socket) {
                     Ok(_) => {
                         println!("Successfully received file data from {}", socket);
-                        return Ok(());
+                        return true;
                     },
                     Err(err) => {
-                        return Err(io::Error::new(err.kind(), format!("Error receiving file data from {}: {}", socket, err)));
+                        println!("Error receiving file data from {}: {}", socket, err);
+                        return false;
                     }
                 }
             }
             None => {
-                return Ok(());
+                return true;
             }
         }
     }
