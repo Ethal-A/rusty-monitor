@@ -1,100 +1,239 @@
-use std::{
-    fs::{self, OpenOptions}, io::{self, BufWriter, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener}, path::PathBuf
-};
+use std::{ffi::OsString, fs::{self, File, OpenOptions}, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream}, path::PathBuf};
 
 use chrono::{DateTime, Utc};
-use rusty_monitor::FileData;
-
-#[derive(serde::Serialize)]
-struct MetdataRow<'a> {
-    #[serde(rename = "Original Location")]
-    original_location: &'a PathBuf,
-    #[serde(rename = "Access Time")]
-    accessed_time: String,
-    #[serde(rename = "Modified Time")]
-    modified_time: String,
-}
+use rusty_monitor::FileDetails;
+use serde::Serialize;
 
 const METADATA_FILE_NAME: &str = "metadata.csv";
+const RECEIVING_FILE_EXTENSION: &str = ".part";
 
-pub struct ListenConfig {
-    pub port: u16,
-    pub storage: PathBuf,
+/// This struct represents metadata and other information (such as whether only the metadata was sent)
+/// about the file that is being sent and stored.
+#[derive(Serialize)]
+pub struct MetdataRow {
+    #[serde(rename = "File Path")]
+    pub file_path: PathBuf,
+    #[serde(rename = "File Name")]
+    pub file_name: OsString,
+    #[serde(rename = "File Size (Bytes)")]
+    pub file_size: u64,
+    #[serde(rename = "Created Timestamp")]
+    pub file_created_time: String,
+    #[serde(rename = "Modified Timestamp")]
+    pub file_last_modified_time: String,
+    #[serde(rename = "Accessed Timestamp")]
+    pub file_last_accessed_time: String,
+    #[serde(rename = "Meta Only")]
+    pub meta_only: bool,                        // It is important to include this to let the listener know if it should expect file data
 }
 
-/// Takes a `listen_config` and will listen on the port specified and storage data at the storage specified
-pub fn listen(listen_config: ListenConfig) -> io::Result<()> {
-    let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0,0,0,0)), listen_config.port);
-    let dir = &listen_config.storage;
-    // Create the directory if it does not already exist
-    if !dir.exists() {
-        fs::create_dir_all(dir)?;
+/// Configuration of the `Listener`
+#[derive(Debug)]
+pub struct ListenerConfig {
+    pub port: u16,
+    pub storage: PathBuf,
+    pub receiving_buffer_size_bytes: usize,       // How many bytes of the file will be loaded into memory and written at a time
+}
+
+pub struct Listener {
+    listener_config: ListenerConfig,
+    tcp_listener: TcpListener,
+    receive_queue: Vec<(TcpStream, SocketAddr)>,
+}
+
+impl Listener {
+    /// Returns an instance of `Listener` from the provided `listen_config`
+    /// 
+    /// Will attempt to bind the port specified in the `listen_config` provided
+    /// and will return an error if this fails.
+    pub fn from(listener_config: ListenerConfig) -> io::Result<Self> {
+        // Bind the port provided
+        let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0,0,0,0)), listener_config.port);
+        let tcp_listener = TcpListener::bind(socket)?;
+        tcp_listener.set_nonblocking(true)?; // Set the behaviour of the listener to non-blocking so that incoming connections can be queued and handled separately
+        Ok(
+            Listener {
+                listener_config: listener_config,
+                tcp_listener: tcp_listener,
+                receive_queue: Vec::new(),
+            }
+        )
     }
 
-    // Listen for incoming data
-    let tcp_listener = TcpListener::bind(socket)?;
-    for stream in tcp_listener.incoming() {
-        let mut stream = stream?;
-        println!("Data being received from {}", stream.local_addr()?);
-        
-        // Receive and deseralize the incoming data
-        let mut buffer = Vec::new();
-        stream.read_to_end(&mut buffer)?;
-        let file_data = serde_json::from_slice::<FileData>(&buffer)?;
-
-        // Retrieve metadata
-        let accessed_date_time: DateTime<Utc> = file_data.accessed.into();
-        let modified_date_time: DateTime<Utc> = file_data.modified.into();
-        let metadata_row = MetdataRow {
-            original_location: &file_data.file_path,
-            accessed_time: format!("{}", accessed_date_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
-            modified_time: format!("{}", modified_date_time.format("%Y-%m-%dT%H:%M:%S%.3fZ"))
-        };
-
-        // Open the metdata file to write to it
-        let mut metdata_file_path = PathBuf::from(dir);
-        metdata_file_path.push(METADATA_FILE_NAME);
-        let metadata_file = OpenOptions::new()
-            .create(true)   // Create the file if it does not aleady exist
-            .write(true)    // Write to the file
-            .append(true)   // Append to the file
-            .open(&metdata_file_path)?;
-
-        // Determine if a header is required by checking if the file exists
-        let metadata_file_exists = metdata_file_path.exists();
-        let does_not_exist_or_is_empty = !metadata_file_exists || (metadata_file_exists && fs::metadata(&metdata_file_path)?.len() == 0); // Must check meta_file_exists when checking emptiness to avoid error using short circuit evaluation
-        // Just a side note: the above condition can also be written more succinctly as !(metadata_file_exists && !fs::metadata(&metdata_file_path)?.len() == 0) but this would may be harder to understand.
-
-        // Write metadata
-        let mut metadata_wtr = csv::WriterBuilder::new()
-            .has_headers(does_not_exist_or_is_empty)
-            .from_writer(metadata_file);
-        metadata_wtr.serialize(metadata_row)?;
-        metadata_wtr.flush()?;
-
-        // Check if the file content was transferred and if nothing was, a local copy will not be stored - could be because the forwarder is configured to send metadata only
-        if file_data.data.len() > 0 {
-            // Store the transferred file
-            if let Some(original_file_name) = file_data.file_path.file_name() {
-                // Create path to file locally to be stored
-                let mut file_path = dir.to_owned();
-                file_path.push(original_file_name);
-                let file = OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(true)
-                    .open(file_path)?;
-    
-                // Write data to the file
-                let mut file_wtr = BufWriter::new(file);
-                file_wtr.write_all(&file_data.data)?;
-            } else {
-                println!("Original file name was 'none' and could not be stored")
+    /// Goes through the list of incoming traffic and will fill in the receive queue
+    /// with incoming connections that need to be handled.
+    /// 
+    /// Will return true if successful or there are no incoming connections and false
+    /// if it is unsuccessful.
+    pub fn fill_receive_queue(&mut self) -> bool {
+        // Go through incoming streams and fill the receive queue
+        loop {
+            match self.tcp_listener.accept() {
+                Ok((stream, socket)) => {
+                    println!("Receiving connection from {}", socket);
+                    self.receive_queue.push((stream, socket));
+                    return true;
+                },
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {    // Only possible because listener is set to non-blocking, otherwise this will be an infinite loop
+                    return true;
+                },
+                Err(err) => {
+                    println!("Error accepting connection: {}", err);
+                    return false;
+                }
             }
         }
-
-        println!("{:?}", file_data);
     }
 
-    return Ok(());
+    /// Will attempt to incrementally read through the provided `reader` using the configured buffer size and
+    /// store the content inside the provided `file`.
+    /// 
+    /// Will return an error if unsuccessful
+    fn read_stream_and_write_file(&self, reader: &mut BufReader<&TcpStream>, file: &mut File, file_size: u64) -> io::Result<()> {
+        let mut buffer = vec![0_u8; self.listener_config.receiving_buffer_size_bytes];
+        let mut bytes_received = 0;
+        while bytes_received < file_size {
+            let bytes_read = reader.read(&mut buffer)?;
+            bytes_received += bytes_read as u64;
+
+            // Handle unexpected end of file
+            if bytes_read == 0 {
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, format!("Unexpected closure of connection before file finished transferring")));
+            }
+            
+            file.write_all(&buffer[..bytes_read])?;
+        }
+
+        file.flush()?;  // Ensure all data is written from the buffer
+        Ok(())
+    }
+
+    /// Will attempt to receive and store the file details (metadata) and file itself, returning an error if
+    /// unsuccessful.
+    /// 
+    /// Note that the file data will be sent in the following format (take note of the new line):
+    /// 
+    /// The sending scheme created is intended to handle large file transfers while avoiding memory exhaustion
+    /// for both the server and the client. In this sending scheme the file details for the file is sent first
+    /// followed by the file data itself. The client will expect the file data to be of the exact size of the
+    /// specified file size in the length provided by the file details. Memory allocated up the buffer size will 
+    /// be filled at a time and sent to the client. This will look like the following (note the new line):
+    /// {...}\naGVsbG8gd29ybGQ=
+    /// 
+    /// Where {...} represents the serialized JSON of the file details and </br>
+    /// aGVsbG8gd29ybGQ= represents the file data </br>
+    /// with a new line between the two.
+    fn receive(&self, stream: &TcpStream, socket: &SocketAddr) -> io::Result<()> {
+        // Wrap the stream in a bufferred reader to handle incremental reading
+        let mut reader = BufReader::new(stream);
+
+        // Receive and deserialize the file details being sent across first
+        let mut file_details_line = String::new();
+        reader.read_line(&mut file_details_line)?;
+        let file_details = serde_json::from_str::<FileDetails>(&file_details_line)?;
+
+        // Receive the rest of the file data, checking if the metadata only is being expected
+        let mut successful_writing = false;
+        if !file_details.meta_only {
+            // Open a file to write to
+            let mut path = self.listener_config.storage.clone();
+            path.push(&file_details.file_path);
+            path.add_extension(RECEIVING_FILE_EXTENSION);    // Indicates that the file being received is partial and still being received (also avoid overwriting existing file if unsuccessful)
+            let mut file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(&path)?;
+
+            match self.read_stream_and_write_file(&mut reader, &mut file, file_details.file_size) {
+                Ok(_) => {
+                    let mut new_path = self.listener_config.storage.clone();
+                    new_path.push(&file_details.file_path);
+
+                    match fs::rename(&path, &new_path) {  // Will overwrite existing file
+                        Ok(_) => {
+                            successful_writing = true;
+                        },
+                        Err(err) => {
+                            eprintln!("Error occurred whilst renaming file from {} to {} resulting in abort of transfer (including metadata): {}", path.display(), new_path.display(), err);
+                            fs::remove_file(path)?;
+                        }
+                    }
+                },
+                Err(err) => {
+                    eprintln!("Error occurred whilst receiving file {} from {} resulting in abort of transfer (including metadata): {}", path.display(), socket, err);
+                    fs::remove_file(path)?;
+                }
+            }
+        } else {
+            successful_writing = true;
+        }
+
+        if successful_writing {
+            // Open the metdata file to write to it
+            let mut metdata_file_path = PathBuf::from(&self.listener_config.storage);
+            metdata_file_path.push(METADATA_FILE_NAME);
+            let metadata_file = OpenOptions::new()
+                .create(true)   // Create the file if it does not aleady exist
+                .write(true)    // Write to the file
+                .append(true)   // Append to the file
+                .open(&metdata_file_path)?;
+
+            // Determine if a header is required by checking if the file exists
+            let metadata_file_exists = metdata_file_path.exists();
+            let does_not_exist_or_is_empty = !metadata_file_exists || (metadata_file_exists && fs::metadata(&metdata_file_path)?.len() == 0); // Must check meta_file_exists when checking emptiness to avoid error using short circuit evaluation
+            // Just a side note: the above condition can also be written more succinctly as !(metadata_file_exists && !fs::metadata(&metdata_file_path)?.len() == 0) but this would may be harder to understand.
+
+            // Prepare row to write
+            let file_created_time: DateTime<Utc> = file_details.file_created_time.into();
+            let file_last_modified_time: DateTime<Utc> = file_details.file_last_modified_time.into();
+            let file_last_accessed_time: DateTime<Utc> = file_details.file_last_accessed_time.into();
+            let row = MetdataRow {
+                file_path: file_details.file_path,
+                file_name: file_details.file_name,
+                file_size: file_details.file_size,
+                file_created_time: format!("{}", file_created_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+                file_last_modified_time: format!("{}", file_last_modified_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+                file_last_accessed_time: format!("{}", file_last_accessed_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+                meta_only: file_details.meta_only,
+            };
+
+            // Write metadata
+            let mut metadata_wtr = csv::WriterBuilder::new()
+                .has_headers(does_not_exist_or_is_empty)
+                .from_writer(metadata_file);
+            metadata_wtr.serialize(&row)?;
+            metadata_wtr.flush()?;
+        }
+
+        Ok(())
+    }
+
+    /// Will attempt to receive data from the next stream in the receive queue and store the data.
+    /// 
+    /// Will remove the latest item in the receive queue regardless of whether the processing is successful
+    /// or not.
+    /// 
+    /// Will return an false if unsuccessful and true if there is nothing in the queue or the next item
+    /// is processed successfully
+    pub fn process_next_in_queue(&mut self) -> bool {
+        // Retrieve the next item in the queue if available otherwise just return
+        match self.receive_queue.pop() {
+            Some((stream, socket)) => {
+                match self.receive(&stream, &socket) {
+                    Ok(_) => {
+                        println!("Successfully received file data from {}", socket);
+                        return true;
+                    },
+                    Err(err) => {
+                        println!("Error receiving file data from {}: {}", socket, err);
+                        return false;
+                    }
+                }
+            }
+            None => {
+                return true;
+            }
+        }
+    }
 }

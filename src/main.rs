@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use rusty_monitor::{RustyMonitorConfig, RustyMonitorConfigModification, create_config, get_config, modify_config};
 use rusty_monitor_args::*;
 
-use crate::listener2::{Listener, ListenerConfig};
-use crate::monitor2::{Forwarder, ForwarderConfig, MonitoredFile};
+use crate::listener::{Listener, ListenerConfig};
+use crate::forwarder::{Forwarder, ForwarderConfig, MonitoredFile};
 mod rusty_monitor_args;
-mod monitor2;
-mod listener2;
+mod forwarder;
+mod listener;
 
 fn main() -> io::Result<()> {
     let args = RustyMonitorArgs::parse();

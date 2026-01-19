@@ -1,16 +1,16 @@
-use std::{
-    fs::{self, Metadata}, io::Write, net::{IpAddr, SocketAddr}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}
-};
-use rusty_monitor::FileData;
+use std::{ffi::{OsStr, OsString}, fs::{self, OpenOptions}, io::{self, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}};
+
+use rusty_monitor::FileDetails;
 
 /// A file to be monitored
 #[derive(Debug)]
-pub struct TargetFile {
+pub struct MonitoredFile {
     path_buf: PathBuf,
     last_edited: Option<SystemTime>,
 }
 
-impl TargetFile {
+impl MonitoredFile {
+    /// Creates a new instance of `MonitoredFile` with the provided `path_buf`
     pub fn new(path_buf: PathBuf) -> Self {
         Self {
             path_buf: path_buf,
@@ -22,10 +22,13 @@ impl TargetFile {
     ///
     /// Returns `true` if `last_edited` is `None`
     pub fn check_needs_update(&self, date: SystemTime) -> bool {
-        self.last_edited == None || (date > self.last_edited.unwrap())
+        match self.last_edited {
+            Some(time) => date > time,
+            None => true,
+        }
     }
 
-    /// Updates a the `TargetFile` `last_edited` field
+    /// Updates a the `MonitoredFile` `last_edited` field
     ///
     /// Will return an false if the `date` provided is earlier than the current `last_edited` and `true` if the update was successful
     pub fn update_last_edited(&mut self, date: SystemTime) -> bool {
@@ -37,147 +40,186 @@ impl TargetFile {
     }
 }
 
+/// Configuration of the `Forwarder`
+#[derive(Debug)]
 pub struct ForwarderConfig {
     pub ip: IpAddr,
     pub port: u16,
-    pub meta_only: bool,
-    pub monitor: Vec<TargetFile>,
+    pub meta_only: bool,                        // Whether to send only the metadata or not
+    pub file_change_checker_ms: u64,            // Upon identifying a change in a file, how long will the monitor wait between file size checks to ensure the file has been completely written to
+    pub file_change_checker_limit: u64,         // Upon identifying a change in a file, how many times will the monitor keep checking that the same file has been updated before giving up and moving onto the next file if it continues to be updated
+    pub sending_buffer_size_bytes: usize,       // How many bytes of the file will be loaded into memory and sent at a time
+    pub monitoring_list: Vec<MonitoredFile>,
 }
 
 pub struct Forwarder {
     forwarder_config: ForwarderConfig,
-    send_queue: Vec<FileData>,
+    send_queue: Vec<PathBuf>,
 }
 
 impl Forwarder {
-    /// Creates an instance of `Forwarder` from the provided `forwarder_config`
-    pub fn from(forwarder_config: ForwarderConfig) -> Self {
-        Self {
-            forwarder_config,
-            send_queue: Vec::new(),
-        }
+    /// Return an instance of `Forwarder` using `forwarder_config`.
+    pub fn form(forwarder_config: ForwarderConfig) -> Self {
+        Forwarder { forwarder_config, send_queue: Vec::new() }
     }
 
-    /// Returns the last `modified` and `accessed` times for a provided file `path`.
-    fn get_modified_and_accessed(path: &Path) -> std::io::Result<(Metadata, SystemTime, SystemTime)> {
-        let metadata = fs::metadata(path)?;
-        let modified = metadata.modified()?;
-        let accessed = metadata.accessed()?;
-        Ok((metadata, modified, accessed))
-    }
-
-    /// Checks if the file size `last_size` has changed since the size of `path`
-    /// was last checked and returns true if the file size is the same and false
-    /// if it has changed. Will also return the most recently read file size.
-    ///
-    /// Helps avoid the problem of the file being read while it is being changed
-    ///
-    /// Note that if the file is updated without the size of the file changing,
-    /// this approach will fail to recognise that the file was has not stopped
-    /// updating. To solve this the function would need to check hashes but that
-    /// is very intensive.
-    fn has_changed(path: &Path, last_size: u64) -> std::io::Result<(bool, u64)> {
-        let cur_size = fs::metadata(path)?.len();
-        if cur_size == last_size {
-            return Ok((true, cur_size));
-        } else {
-            return Ok((false, cur_size));
-        }
-    }
-
-    /// Goes through list of target files `monitoring` and fills
-    /// `send_queue` with `FileData` if the `TargetFile` has been updated since this was last called
+    /// Goes through the list of monitored files and fills the send queue.
+    /// with files that need to be read and sent.
     pub fn fill_send_queue(&mut self) {
-        'file_reading: for target_file in &mut self.forwarder_config.monitor {
-            // Check that the file exists
-            if !target_file.path_buf.exists() {
-                eprintln!("Could not find path: {}", target_file.path_buf.clone().display());
-                continue 'file_reading;
+        'file_checking: for monitored_file in &mut self.forwarder_config.monitoring_list {
+            let path_buf = &monitored_file.path_buf;
+
+            // Check that the file path exists
+            if !path_buf.exists() {
+                eprintln!("Error: Could not find file at path {}", path_buf.display());
+                continue 'file_checking;
             }
 
-            // Check if the file has been updated
-            let path = target_file.path_buf.as_path();
-            let (metadata, modified, accessed) = match Forwarder::get_modified_and_accessed(path) {
-                Ok((metadata, modified, accessed)) => (metadata, modified, accessed),
+            // Check that the file has been updated
+            let (file_last_modified_time, metadata) = match fs::metadata(path_buf) {
+                Ok(metadata) =>
+                    (match metadata.modified() {
+                        Ok(modified_time) => modified_time,
+                        Err(err) => {
+                            eprintln!("Error reading file modified time for {}: {}", path_buf.display(), err);
+                            continue 'file_checking;
+                        }
+                    },
+                    metadata),
                 Err(err) => {
-                    eprintln!("Error reading metadata for {:?}: {}", path, err);
-                    continue;   // Whilst the metadata could not gathered, other data may still be available to retrieve
+                    eprintln!("Error reading metadata for {}: {}", path_buf.display(), err);
+                    continue 'file_checking;
                 }
             };
 
-            if target_file.check_needs_update(modified) {
+            // Check that the file needs to be sent
+            if monitored_file.check_needs_update(file_last_modified_time) {
                 // Check that the file is not currently being written to (otherwise you can end up reading empty or incomplete files)
                 let mut last_size = metadata.len();
-                let mut same = false;
-                let upper_range = 3 * 10 ^ 3; // Will at most wait just under 30 seconds
-                for _ in 0..upper_range {
-                    thread::sleep(Duration::from_millis(10));
-                    (same, last_size) = match Forwarder::has_changed(path, last_size) {
-                        Ok((same, cur_size)) => (same, cur_size),
+                let mut same_size = false;
+
+                'change_checking: for _ in 0..self.forwarder_config.file_change_checker_limit {
+                    thread::sleep(Duration::from_millis(self.forwarder_config.file_change_checker_ms));
+                    match fs::metadata(path_buf) {
+                        Ok(metadata) => {
+                            same_size = metadata.len() == last_size;
+                            last_size = metadata.len();
+                        },
                         Err(err) => {
-                            eprintln!("Error reading metadata for {:?}: {}", path, err);
-                            continue 'file_reading;
+                            eprintln!("Error reading metadata (during change checking) for {}: {}", path_buf.display(), err);
+                            continue 'file_checking;
                         }
-                    };
-                    if same {
-                        break;
+                    }
+                    if same_size {
+                        break 'change_checking;
                     }
                 }
 
-                if same {
-                    // Read the contents of the file but only if the configuration is not to send only the meta data
-                    let data = if !self.forwarder_config.meta_only {
-                            match fs::read(path) {
-                            Ok(data) => data,
-                            Err(err) => {
-                                eprintln!("Error reading data for {:?}: {}", path, err);
-                                continue 'file_reading;
-                            }
-                        }
-                    } else { Vec::new() };
+                if same_size {
+                    // If the file path is not already in the send queue, add it to avoid sending the same file multiple times
+                    if !self.send_queue.contains(path_buf) {
+                        self.send_queue.push(path_buf.clone());
+                    }
 
-                    self.send_queue.push(FileData {
-                        file_path: path.to_path_buf(),
-                        data: data,
-                        accessed: accessed,
-                        modified: modified,
-                    });
-                    target_file.update_last_edited(modified);
+                    // Update the file last modified time to avoid attempting to send it again before the file is updated
+                    monitored_file.update_last_edited(file_last_modified_time);
                 } else {
-                    eprintln!("Timed out waiting for file to stop changing: {:?}", path);
-                    continue 'file_reading;
+                    eprintln!("Error timed out waiting {}ms for the following the following file at path {} to stop changing", self.forwarder_config.file_change_checker_ms * self.forwarder_config.file_change_checker_limit, path_buf.display());
+                    continue 'file_checking;
                 }
             }
         }
     }
 
-    /// Sends the provided `file_data` to the `socket`
+    /// Returns file details from the provided `path`.
     /// 
-    /// Will return an error if it fails
-    fn send(file_data: &FileData, socket: &SocketAddr) -> std::io::Result<()> {
-        // Establish a TCP connection and send the file data
-        let mut stream = std::net::TcpStream::connect(socket)?;
-        let file_data_seralised = serde_json::to_string(&file_data)?;
-        stream.write_all(file_data_seralised.as_bytes())?;
-        return Ok(());
+    /// Will return an error if unnsuccesful.
+    fn get_file_details(&self, path: &Path) -> io::Result<FileDetails> {
+        let metadata = fs::metadata(path)?;
+        Ok(FileDetails {
+            file_path: path.to_path_buf(),
+            file_name: OsString::from(if let Some(file_name) = path.file_name() { file_name } else { OsStr::new("") } ),
+            file_size: metadata.len(),
+            file_created_time: metadata.created()?,
+            file_last_modified_time: metadata.modified()?,
+            file_last_accessed_time: metadata.accessed()?,
+            meta_only: self.forwarder_config.meta_only,
+        })
     }
 
-    /// Sends the `FileData` at the top of the send queue to the provided ip address and port
-    /// Will not remove the data from the top of the send queue if the sending fails.
-    pub fn pop_and_send(&mut self) -> bool {
-        // Check that the send queue is not empty
-        let file_data: Option<&FileData> = self.send_queue.get(0);
-        let file_data = if let Some(file_data) = file_data { file_data } else { return false };
+    /// Will attempt to send the file data, returning an error if unsuccessful.
+    /// 
+    /// Note that the file data will be sent in the following format (take note of the new line):
+    /// 
+    /// The sending scheme created is intended to handle large file transfers while avoiding memory exhaustion
+    /// for both the server and the client. In this sending scheme the file details for the file is sent first
+    /// followed by the file data itself. The client will expect the file data to be of the exact size of the
+    /// specified file size in the length provided by the file details. Memory allocated up the buffer size will 
+    /// be filled at a time and sent to the client. This will look like the following (note the new line):
+    /// {...}\naGVsbG8gd29ybGQ=
+    /// 
+    /// Where {...} represents the serialized JSON of the file details and </br>
+    /// aGVsbG8gd29ybGQ= represents the file data </br>
+    /// with a new line between the two.
+    fn send(&self, path: &Path, socket: SocketAddr) -> io::Result<()> {
+        // Establish a TCP connection to send everything
+        let mut stream = TcpStream::connect(socket)?;
 
-        // Establish a TCP connection and send the file data
-        match Forwarder::send(file_data, &SocketAddr::new(self.forwarder_config.ip, self.forwarder_config.port)) {
+        // Begin by reading the file file details and seralising it to be sent over the stream
+        let file_details = self.get_file_details(path)?;
+        let mut serialized_file_details = serde_json::to_string(&file_details)?;
+        serialized_file_details.push('\n');     // Without adding this new line the sent data does not match the format expected
+        stream.write_all(serialized_file_details.as_bytes())?;
+
+        // Only send the file data if the mode is not meta only
+        if !file_details.meta_only {
+            // Begin sending the file data one buffer at a time
+            let file = OpenOptions::new()
+                .read(true)
+                .open(path)?;
+            let mut reader = BufReader::new(file);
+            let mut buffer = vec![0_u8; self.forwarder_config.sending_buffer_size_bytes];
+            let mut bytes_sent = 0;
+            while bytes_sent < file_details.file_size {
+                let bytes_read = reader.read(&mut buffer)?;
+                bytes_sent += bytes_read as u64;
+
+                // Handle unexpected end of file
+                if bytes_read == 0 {
+                    eprintln!("Warning: unexpected end of file when reading and sending: {}", path.display());
+                    break;
+                }
+                stream.write_all(&mut buffer[..bytes_read])?;   // Avoids writing null values
+            }
+        }
+
+        stream.flush()?;    // Ensure all data is sent from the buffer
+        Ok(())
+    }
+
+    /// Will attempt to get the file path in the send queue to be read and sent to the provided
+    /// IP address and port.
+    /// 
+    /// Will move the latest item in the send queue to the end of the send queue regardless of whether
+    /// the processing is successful or not to ensure that the program does not get stuck on the same
+    /// file.
+    /// 
+    /// Will return an false if unsuccessful and true if there is nothing in the queue or the next item
+    /// is processed successfully.
+    pub fn process_next_in_queue(&mut self) -> bool {
+        // Retrieve the next item in the queue if available otherwise just return
+        let path_buf = if let Some(path) = self.send_queue.pop() { path } else { return true; };
+
+        // Create a socket and attempt to send
+        let socket = SocketAddr::new(self.forwarder_config.ip, self.forwarder_config.port);
+        match self.send(&path_buf, socket) {
             Ok(_) => {
-                println!("Successfully sent file data at {} to IP {} on port {}", file_data.file_path.display(), self.forwarder_config.ip, self.forwarder_config.port);
-                self.send_queue.pop();
+                println!("Successfully sent file data from path {} to IP {} on port {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port);
                 return true;
-            }, // Remove from top of the queue
+            },
             Err(err) => {
-                eprintln!("Error sending file data at {} to IP {} on port {}: {}", file_data.file_path.display(), self.forwarder_config.ip, self.forwarder_config.port, err);
+                self.send_queue.push(path_buf.clone());
+                eprintln!("Error sending file data at {} to IP {} on port {}: {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port, err);
                 return false;
             }
         }

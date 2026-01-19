@@ -27,7 +27,7 @@ pub struct FileDetails {
 
 /// Configuration for the program
 #[derive(Serialize, Deserialize)]
-pub struct RustyMonitorConfig {
+pub struct  RustyMonitorConfig {
     pub ip: IpAddr,
     pub port: u16,
     pub storage: PathBuf,

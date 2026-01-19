@@ -5,7 +5,7 @@ use std::{
 
 use clap::{ArgAction, Args, Parser, Subcommand};
 
-use crate::monitor2::MonitoredFile;
+use crate::forwarder::MonitoredFile;
 
 #[derive(Parser, Debug)]
 #[command(author, version, long_about = None)]
