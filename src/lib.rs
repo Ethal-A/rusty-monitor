@@ -44,9 +44,9 @@ pub struct RustyMonitorConfigModification {
     pub ip: Option<IpAddr>,
     pub port: Option<u16>,
     pub storage: Option<PathBuf>,
-    pub add_monitoring: Option<PathBuf>,
     pub meta_only: Option<bool>,
-    pub remove_monitoring: Option<PathBuf>,
+    pub add_monitoring: Option<Vec<PathBuf>>,
+    pub remove_monitoring: Option<Vec<PathBuf>>,
     pub file_change_checker_ms: Option<u64>,
     pub file_change_checker_limit: Option<u64>,
     pub buffer_size_bytes: Option<usize>,
@@ -82,29 +82,33 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
     // To modify the vector of monitoring paths, a clone is created
     let mut new_monitoring = config.monitor.clone();
 
-    // Attempt to remove a path and gracefully provide an error message if failure occurs
-    match &modification.remove_monitoring {
-        Some(path_buf) => {
-            // Check that it exists
-            let idx = new_monitoring.iter().position(|x| *x == *path_buf);
-            if let Some(idx) = idx {
-                new_monitoring.remove(idx);
-            } else {
-                eprintln!("Path to remove provided does not exist in the existing monitoring configuration: {}", path_buf.display());
+    // Atempt to add paths to be monitored
+    match &modification.add_monitoring {
+        Some(path_buf_list) => {
+            for path_buf in path_buf_list {
+                // Check that it does not already exist
+                let idx = new_monitoring.iter().position(|x| *x == *path_buf);
+                if let Some(_) = idx {
+                    eprintln!("Path to add provided already exists in the existing monitoring configuration: {}", path_buf.display());
+                } else {
+                    new_monitoring.push(PathBuf::from(path_buf));
+                }
             }
         },
         _ => ()
     }
 
-    // Add a path if it does not exist and gracefully provide an error message if failure occurs
-    match &modification.add_monitoring {
-        Some(path_buf) => {
-            // Check that it does not already exist
-            let idx = new_monitoring.iter().position(|x| *x == *path_buf);
-            if let Some(_) = idx {
-                eprintln!("Path to add provided already exists in the existing monitoring configuration: {}", path_buf.display());
-            } else {
-                new_monitoring.push(PathBuf::from(path_buf));
+    // Attempt to remove a path and gracefully provide an error message if failure occurs
+    match &modification.remove_monitoring {
+        Some(path_buf_list) => {
+            for path_buf in path_buf_list {
+                // Check that it exists
+                let idx = new_monitoring.iter().position(|x| *x == *path_buf);
+                if let Some(idx) = idx {
+                    new_monitoring.remove(idx);
+                } else {
+                    eprintln!("Path to remove provided does not exist in the existing monitoring configuration: {}", path_buf.display());
+                }
             }
         },
         _ => ()

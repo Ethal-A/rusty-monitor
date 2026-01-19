@@ -31,7 +31,7 @@ fn main() -> io::Result<()> {
                         port: create_args.port,
                         meta_only: create_args.meta_only,
                         storage: create_args.storage,
-                        monitor: Vec::new(),
+                        monitor: create_args.monitor,
                         file_change_checker_ms: create_args.file_change_checker_ms,
                         file_change_checker_limit: create_args.file_change_checker_limit,
                         buffer_size_bytes: create_args.buffer_size_bytes,

@@ -123,7 +123,7 @@ pub struct Create {
     pub ip: IpAddr,
 
     /// Only the metadata of the file should be sent to the listener by the monitor
-    #[arg(short, long, default_value_t=Monitor::DEFAULT_META_ONLY)]
+    #[arg(short='o', long, default_value_t=Monitor::DEFAULT_META_ONLY)]
     pub meta_only: bool,
 
     /// Specify a default path to the directory where received data is stored
@@ -141,18 +141,22 @@ pub struct Create {
     /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
     #[arg(short, long, default_value_t = Monitor::DEFAULT_SENDING_BUFFER_SIZE_BYTES)]
     pub buffer_size_bytes: usize,
+
+    /// List of paths to monitor
+    #[arg(short, long, num_args=1.., default_values=Vec::<String>::new())]
+    pub monitor: Vec<PathBuf>,
 }
 
 #[derive(Debug, Args)]
 #[group(required=true)]
-pub struct Modify { // TODO: print current configuration if no arguments are provided
-    /// Add file path to list of files to be monitored
-    #[arg(short, long)]
-    pub add_monitoring: Option<PathBuf>, // TODO: make list and handle the list
+pub struct Modify {
+    /// List of file paths to add to the list of files to be monitored
+    #[arg(short, long, num_args=1..)]
+    pub add_monitoring: Option<Vec<PathBuf>>,
 
-    /// Remove file path from the list of files to be monitored
-    #[arg(short, long)]
-    pub remove_monitoring: Option<PathBuf>, // TODO: make list and handle the list
+    /// List of file paths to remove from the list of files to be monitored
+    #[arg(short, long, num_args=1..)]
+    pub remove_monitoring: Option<Vec<PathBuf>>,
 
     /// Specify a default port to send to when in monitor mode and receive from when in listen mode
     #[arg(short, long)]
@@ -163,7 +167,7 @@ pub struct Modify { // TODO: print current configuration if no arguments are pro
     pub ip: Option<IpAddr>,
 
     /// Only the metadata of the file should be sent to the listener by the monitor
-    #[arg(short, long)]
+    #[arg(short='o', long)]
     pub meta_only: Option<bool>,
 
     /// Specify a default path to the directory where received data is stored
