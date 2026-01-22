@@ -1,4 +1,4 @@
-use std::{ffi::OsString, fs::{self, OpenOptions}, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream}, path::PathBuf, time::Duration};
+use std::{fs::{self, OpenOptions}, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream}, path::PathBuf, time::Duration};
 
 use chrono::{DateTime, Utc};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -12,10 +12,12 @@ const RECEIVING_FILE_EXTENSION: &str = "part";
 /// about the file that is being sent and stored.
 #[derive(Serialize)]
 pub struct MetdataRow {
-    #[serde(rename = "File Path")]
+    #[serde(rename = "Hostname")]
+    pub hostname: String,
+    #[serde(rename = "Relative File Path (From Host)")]
     pub file_path: PathBuf,
     #[serde(rename = "File Name")]
-    pub file_name: OsString,
+    pub file_name: PathBuf,
     #[serde(rename = "File Size (Bytes)")]
     pub file_size: u64,
     #[serde(rename = "Created Timestamp")]
@@ -91,6 +93,19 @@ impl Listener {
     /// 
     /// Will return an error if unsuccessful
     fn read_stream_and_write_file(&self, reader: &mut BufReader<&TcpStream>, path: &PathBuf, file_size: u64) -> io::Result<()> {
+        // Try creating the storage directory if it does not exist
+        match path.parent() {
+            Some(parent) => {
+                if !parent.exists() {
+                    fs::create_dir_all(parent)?;
+                }
+            },
+            None => {
+                // The parent will not exist if the hostname has not been provided
+                eprintln!("Warning: parent directory (the hostname of the sender) is missing from the transferred file {} which may cause unexpected results", path.display());
+            }
+        }
+
         // Create a progress bar to provide user feedback
         let progress_bar = ProgressBar::new(file_size)
             .with_message(format!("Receiving and storing {}", path.display()))
@@ -144,6 +159,11 @@ impl Listener {
     /// aGVsbG8gd29ybGQ= represents the file data </br>
     /// with a new line between the two.
     fn receive(&self, stream: &TcpStream, socket: &SocketAddr) -> io::Result<()> {
+        // Create the directory to the storage if it does not exist
+        if !self.listener_config.storage.exists() {
+            fs::create_dir_all(&self.listener_config.storage)?;
+        }
+
         // Important to set non-blocking on the stream as otherwise progress bars and user feedback cause blocking events that cause errors
         stream.set_nonblocking(false)?;
 
@@ -171,13 +191,14 @@ impl Listener {
         if !file_details.meta_only {
             // Create apath to the file
             let mut path = self.listener_config.storage.clone();
+            path.push(&file_details.hostname);           // Store in specific folders for each host
             path.push(&file_details.file_path);
             path.add_extension(RECEIVING_FILE_EXTENSION);    // Indicates that the file being received is partial and still being received (also avoid overwriting existing file if unsuccessful)
-
 
             match self.read_stream_and_write_file(&mut reader, &path, file_details.file_size) {
                 Ok(_) => {
                     let mut new_path = self.listener_config.storage.clone();
+                    new_path.push(&file_details.hostname);           // Store in specific folders for each host
                     new_path.push(&file_details.file_path);
 
                     match fs::rename(&path, &new_path) {  // Will overwrite existing file
@@ -227,9 +248,10 @@ impl Listener {
             let file_last_modified_time: DateTime<Utc> = file_details.file_last_modified_time.into();
             let file_last_accessed_time: DateTime<Utc> = file_details.file_last_accessed_time.into();
             let row = MetdataRow {
-                file_path: file_details.file_path,
+                hostname: file_details.hostname.clone(),
+                file_path: file_details.file_path.clone(),
                 file_name: file_details.file_name.clone(),  // Cloned so it can be used in user feedback as part of the progress spinner
-                file_size: file_details.file_size,
+                file_size: file_details.file_size.clone(),
                 file_created_time: format!("{}", file_created_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
                 file_last_modified_time: format!("{}", file_last_modified_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
                 file_last_accessed_time: format!("{}", file_last_accessed_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
@@ -244,7 +266,11 @@ impl Listener {
             metadata_wtr.flush()?;
 
             // Finish the spinner to provide user feedback
-            progress_spinner.finish_with_message(format!("Stored metadata and renamed partial file of {} from {}", file_details.file_name.display(), socket));
+            if file_details.meta_only {
+                progress_spinner.finish_with_message(format!("Stored metadata of {} from {}", file_details.file_name.display(), socket));
+            } else {
+                progress_spinner.finish_with_message(format!("Stored metadata and renamed partial file of {} from {}", file_details.file_name.display(), socket));
+            }
         }
 
         Ok(())

@@ -63,6 +63,10 @@ pub struct Monitor {
     /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
     #[arg(short, long)]
     pub buffer_size_bytes: Option<usize>,
+
+    /// How much of a delay (in milliseconds) between reading and sending the next buffer size (useful in combination with buffer size to limit bandwidth usage)
+    #[arg(short='d', long)]
+    pub sending_delay_ms: Option<u64>,
 }
 
 /// Provides default values which can be used elsewhere
@@ -73,7 +77,9 @@ impl Monitor {
     pub const DEFAILT_FILE_CHANGE_CHECKER_MS: u64 = 100;
     pub const DEFAULT_FILE_CHANGE_CHECKER_LIMIT: u64 = 30;
     pub const DEFAULT_SENDING_BUFFER_SIZE_BYTES: usize = 64 * 1024;
+    pub const DEFAULT_SENDING_DELAY_MS: Option<u64> = None;
     pub const DEFAULT_MONITORING_LIST: Vec<MonitoredFile> = Vec::new();
+
 }
 
 #[derive(Debug, Args)]
@@ -143,6 +149,10 @@ pub struct Create {
     pub buffer_size_bytes: usize,
 
     /// List of paths to monitor
+    #[arg(short='d', long)]
+    pub sending_delay_ms: Option<u64>,
+
+    /// List of paths to monitor
     #[arg(short, long, num_args=1.., default_values=Vec::<String>::new())]
     pub monitor: Vec<PathBuf>,
 }
@@ -185,4 +195,8 @@ pub struct Modify {
     /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
     #[arg(short, long)]
     pub buffer_size_bytes: Option<usize>,
+
+    /// How much of a delay (in milliseconds) between reading and sending the next buffer size (useful in combination with buffer size to limit bandwidth usage)
+    #[arg(short='d', long)]
+    pub sending_delay_ms: Option<u64>,
 }

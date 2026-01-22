@@ -35,6 +35,7 @@ fn main() -> io::Result<()> {
                         file_change_checker_ms: create_args.file_change_checker_ms,
                         file_change_checker_limit: create_args.file_change_checker_limit,
                         buffer_size_bytes: create_args.buffer_size_bytes,
+                        sending_delay_ms: create_args.sending_delay_ms,
                     }, &args.config)?;
                     return Ok(());
                 },
@@ -54,6 +55,7 @@ fn main() -> io::Result<()> {
                                 file_change_checker_ms: modify_args.file_change_checker_ms,
                                 file_change_checker_limit: modify_args.file_change_checker_limit,
                                 buffer_size_bytes: modify_args.buffer_size_bytes,
+                                sending_delay_ms: modify_args.sending_delay_ms,
                             }),
                         &args.config)?;
                     return Ok(());
@@ -69,6 +71,7 @@ fn main() -> io::Result<()> {
                 file_change_checker_ms: Monitor::DEFAILT_FILE_CHANGE_CHECKER_MS,
                 file_change_checker_limit: Monitor::DEFAULT_FILE_CHANGE_CHECKER_LIMIT,
                 sending_buffer_size_bytes: Monitor::DEFAULT_SENDING_BUFFER_SIZE_BYTES,
+                sending_delay_ms: Monitor::DEFAULT_SENDING_DELAY_MS,
                 monitoring_list: Monitor::DEFAULT_MONITORING_LIST,
             };
 
@@ -82,6 +85,7 @@ fn main() -> io::Result<()> {
                 forwarder_config.file_change_checker_ms = config_file_content.file_change_checker_ms;
                 forwarder_config.file_change_checker_limit = config_file_content.file_change_checker_limit;
                 forwarder_config.sending_buffer_size_bytes = config_file_content.buffer_size_bytes;
+                forwarder_config.sending_delay_ms = config_file_content.sending_delay_ms;
             }
 
             // Apply arguments if relevant
@@ -93,6 +97,7 @@ fn main() -> io::Result<()> {
             forwarder_config.file_change_checker_ms = if let Some(file_change_checker_ms) = monitor_args.file_change_checker_ms { file_change_checker_ms } else { forwarder_config.file_change_checker_ms };
             forwarder_config.file_change_checker_limit = if let Some(file_change_checker_limit) = monitor_args.file_change_checker_limit { file_change_checker_limit } else { forwarder_config.file_change_checker_limit };
             forwarder_config.sending_buffer_size_bytes = if let Some(buffer_size_bytes) = monitor_args.buffer_size_bytes { buffer_size_bytes } else { forwarder_config.sending_buffer_size_bytes };
+            forwarder_config.sending_delay_ms = if let Some(sending_delay_ms) = monitor_args.sending_delay_ms { Some(sending_delay_ms) } else { forwarder_config.sending_delay_ms };
 
             // Setup forwarder to monitor the files provided
             let mut forwarder = Forwarder::form(forwarder_config);

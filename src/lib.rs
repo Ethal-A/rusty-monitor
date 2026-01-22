@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString, fs, io::{self, BufReader, BufWriter, Read}, net::IpAddr, path::PathBuf, time::SystemTime
+    fs, io::{self, BufReader, BufWriter, Read}, net::IpAddr, path::PathBuf, time::SystemTime
 };
 
 /// File data to be sent to the receiver
@@ -16,8 +16,9 @@ pub struct FileData {
 /// about the file that is being sent and stored.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct FileDetails {
+    pub hostname: String,
     pub file_path: PathBuf,
-    pub file_name: OsString,
+    pub file_name: PathBuf,
     pub file_size: u64,
     pub file_created_time: SystemTime,
     pub file_last_modified_time: SystemTime,
@@ -36,6 +37,7 @@ pub struct  RustyMonitorConfig {
     pub file_change_checker_ms: u64,
     pub file_change_checker_limit: u64,
     pub buffer_size_bytes: usize,
+    pub sending_delay_ms: Option<u64>,
 }
 
 /// Modifications of the configuration for the program
@@ -50,6 +52,7 @@ pub struct RustyMonitorConfigModification {
     pub file_change_checker_ms: Option<u64>,
     pub file_change_checker_limit: Option<u64>,
     pub buffer_size_bytes: Option<usize>,
+    pub sending_delay_ms: Option<u64>,
 }
 
 /// Generates a monitoring configuration file at `path_to_config` with the content `config`
@@ -77,6 +80,7 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
         file_change_checker_ms: modification.file_change_checker_ms.unwrap_or(config.file_change_checker_ms),
         file_change_checker_limit: modification.file_change_checker_limit.unwrap_or(config.file_change_checker_limit),
         buffer_size_bytes: modification.buffer_size_bytes.unwrap_or(config.buffer_size_bytes),
+        sending_delay_ms: modification.sending_delay_ms,
     };
 
     // To modify the vector of monitoring paths, a clone is created

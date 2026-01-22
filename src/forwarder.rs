@@ -1,4 +1,4 @@
-use std::{ffi::{OsStr, OsString}, fs::{self, OpenOptions}, io::{self, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::{Path, PathBuf}, thread, time::{Duration, SystemTime}};
+use std::{fs::{self, OpenOptions}, io::{self, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::{Path, PathBuf}, thread::{self, sleep}, time::{Duration, SystemTime}};
 
 use indicatif::{ProgressBar, ProgressStyle};
 use rusty_monitor::FileDetails;
@@ -50,6 +50,7 @@ pub struct ForwarderConfig {
     pub file_change_checker_ms: u64,            // Upon identifying a change in a file, how long will the monitor wait between file size checks to ensure the file has been completely written to
     pub file_change_checker_limit: u64,         // Upon identifying a change in a file, how many times will the monitor keep checking that the same file has been updated before giving up and moving onto the next file if it continues to be updated
     pub sending_buffer_size_bytes: usize,       // How many bytes of the file will be loaded into memory and sent at a time
+    pub sending_delay_ms: Option<u64>,          // How much of a delay (in milliseconds) between reading and sending the next buffer size
     pub monitoring_list: Vec<MonitoredFile>,
 }
 
@@ -138,8 +139,9 @@ impl Forwarder {
     fn get_file_details(&self, path: &Path) -> io::Result<FileDetails> {
         let metadata = fs::metadata(path)?;
         Ok(FileDetails {
+            hostname: gethostname::gethostname().to_string_lossy().to_string(),
             file_path: path.to_path_buf(),
-            file_name: OsString::from(if let Some(file_name) = path.file_name() { file_name } else { OsStr::new("") } ),
+            file_name: if let Some(file_name) = path.file_name() { PathBuf::from(file_name) } else { PathBuf::from("Unknown_File_Name") },
             file_size: metadata.len(),
             file_created_time: metadata.created()?,
             file_last_modified_time: metadata.modified()?,
@@ -213,6 +215,11 @@ impl Forwarder {
 
                 // Increment progress bar to provide user feedback
                 progress_bar.inc(bytes_read.try_into().unwrap_or(0));
+
+                // Pause by delay specified
+                if self.forwarder_config.sending_delay_ms.is_some() {
+                    sleep(Duration::from_millis(self.forwarder_config.sending_delay_ms.unwrap_or(0)));
+                }
             }
             progress_bar.finish_with_message(format!("Sent file data from file at {} to {}", file_details.file_name.display(), socket));
         }
