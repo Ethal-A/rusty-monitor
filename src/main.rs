@@ -1,7 +1,7 @@
 use clap::Parser;
 use std::io;
 use std::path::PathBuf;
-use rusty_monitor::{RustyMonitorConfig, RustyMonitorConfigModification, create_config, get_config, modify_config};
+use rusty_monitor::{RustyMonitorConfig, RustyMonitorConfigModification, create_config, generate_self_signed_certificate, get_config, modify_config};
 use rusty_monitor_args::*;
 
 use crate::listener::{Listener, ListenerConfig};
@@ -13,12 +13,19 @@ mod listener;
 fn main() -> io::Result<()> {
     let args = RustyMonitorArgs::parse();
 
-    // Check that config exists or is being created
-    if let Mode::Config(ref config) = args.mode && let ConfigCommand::Create(_) = config.config_command {
-        // Configuration is being generated, continue
+    // Check that config exists or is being created or a certificate is being generated
+    if let Mode::Config(ref config) = args.mode {
+        if let ConfigCommand::Create(_) = config.config_command {
+            // Configuration is being generated, continue
+        } else if let ConfigCommand::GenCert(_) = config.config_command {
+            // Certificate is being generated, continue
+        } else {
+            // Preferrably this would be a singular condition checking if the commands passed are not 'config create' or `config gen-cert` and if the configuration does not exist or is in no configuration mode, however, I am not sure how to do this nor can I find a way that rust allows this easily without nested match operations
+            panic!("Error: Configuration does not exist or could not be found. Use \n\t--config\n to specify the path to the configuration or\n\tconfig create\n to generate a configuration file (can be combined with --config to specify a location for the configuration and a file name)")
+        }
     } else if !args.no_config && !args.config.exists() {
-        // Preferrably this would be a singular condition checking if the commands passed are not 'config create' and if the configuration does not exist or is in no configuration mode, however, I am not sure how to do this nor can I find a way that rust allows this easily without nested match operations
-        panic!("Configuration does not exist or could not be found. Use \n\t--config\n to specify the path to the configuration or\n\tconfig create\n to generate a configuration file (can be combined with --config to specify a location for the configuration and a file name)")
+        // Preferrably this would be a singular condition checking if the commands passed are not 'config create' or `config gen-cert` and if the configuration does not exist or is in no configuration mode, however, I am not sure how to do this nor can I find a way that rust allows this easily without nested match operations
+        panic!("Error: Configuration does not exist or could not be found. Use \n\t--config\n to specify the path to the configuration or\n\tconfig create\n to generate a configuration file (can be combined with --config to specify a location for the configuration and a file name)")
     }
 
     match args.mode {
@@ -58,6 +65,20 @@ fn main() -> io::Result<()> {
                                 sending_delay_ms: modify_args.sending_delay_ms,
                             }),
                         &args.config)?;
+                    return Ok(());
+                },
+
+                // Generate self signed certificate
+                ConfigCommand::GenCert(cert_gen_args) => {
+                    match generate_self_signed_certificate(&cert_gen_args.cert, &cert_gen_args.key, cert_gen_args.sans) {
+                        Ok(_) => (),
+                        Err(err) => {
+                            match err {
+                                rusty_monitor::CertOrIoError::CertError(err) => eprintln!("Error generating self signed certificate and signing key: {}", err),
+                                rusty_monitor::CertOrIoError::IoError(err) => eprintln!("Error storing self signed certificate and signing key: {}", err)
+                            }
+                        }
+                    }
                     return Ok(());
                 }
             }

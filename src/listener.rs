@@ -66,7 +66,7 @@ impl Listener {
     /// Goes through the list of incoming traffic and will fill in the receive queue
     /// with incoming connections that need to be handled.
     /// 
-    /// Will return true if successful or there are no incoming connections and false
+    /// Will return true if successful or there are no incoming connections and false.
     /// if it is unsuccessful.
     pub fn fill_receive_queue(&mut self) -> bool {
         // Go through incoming streams and fill the receive queue
@@ -91,7 +91,7 @@ impl Listener {
     /// Will attempt to incrementally read through the provided `reader` using the configured buffer size and
     /// store the content inside the provided `file`.
     /// 
-    /// Will return an error if unsuccessful
+    /// Will return an error if unsuccessful.
     fn read_stream_and_write_file(&self, reader: &mut BufReader<&TcpStream>, path: &PathBuf, file_size: u64) -> io::Result<()> {
         // Try creating the storage directory if it does not exist
         match path.parent() {

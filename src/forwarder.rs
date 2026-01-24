@@ -11,7 +11,7 @@ pub struct MonitoredFile {
 }
 
 impl MonitoredFile {
-    /// Creates a new instance of `MonitoredFile` with the provided `path_buf`
+    /// Creates a new instance of `MonitoredFile` with the provided `path_buf`.
     pub fn new(path_buf: PathBuf) -> Self {
         Self {
             path_buf: path_buf,
@@ -19,9 +19,9 @@ impl MonitoredFile {
         }
     }
 
-    /// Checks if `date` is greater than `last_edited`
+    /// Checks if `date` is greater than `last_edited`.
     ///
-    /// Returns `true` if `last_edited` is `None`
+    /// Returns `true` if `last_edited` is `None`.
     pub fn check_needs_update(&self, date: SystemTime) -> bool {
         match self.last_edited {
             Some(time) => date > time,
@@ -29,9 +29,9 @@ impl MonitoredFile {
         }
     }
 
-    /// Updates a the `MonitoredFile` `last_edited` field
+    /// Updates a the `MonitoredFile` `last_edited` field.
     ///
-    /// Will return an false if the `date` provided is earlier than the current `last_edited` and `true` if the update was successful
+    /// Will return an false if the `date` provided is earlier than the current `last_edited` and `true` if the update was successful.
     pub fn update_last_edited(&mut self, date: SystemTime) -> bool {
         if !self.check_needs_update(date) {
             return false;
@@ -41,7 +41,7 @@ impl MonitoredFile {
     }
 }
 
-/// Configuration of the `Forwarder`
+/// Configuration of the `Forwarder`.
 #[derive(Debug)]
 pub struct ForwarderConfig {
     pub ip: IpAddr,

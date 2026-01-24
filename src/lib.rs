@@ -1,9 +1,10 @@
+use rcgen::{CertifiedKey};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io::{self, BufReader, BufWriter, Read}, net::IpAddr, path::PathBuf, time::SystemTime
 };
 
-/// File data to be sent to the receiver
+/// File data to be sent to the receiver.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct FileData {
     pub file_path: PathBuf,
@@ -26,7 +27,7 @@ pub struct FileDetails {
     pub meta_only: bool,                        // It is important to include this to let the listener know if it should expect file data
 }
 
-/// Configuration for the program
+/// Configuration for the program.
 #[derive(Serialize, Deserialize)]
 pub struct  RustyMonitorConfig {
     pub ip: IpAddr,
@@ -40,7 +41,7 @@ pub struct  RustyMonitorConfig {
     pub sending_delay_ms: Option<u64>,
 }
 
-/// Modifications of the configuration for the program
+/// Modifications of the configuration for the program.
 #[derive(Debug)]
 pub struct RustyMonitorConfigModification {
     pub ip: Option<IpAddr>,
@@ -55,7 +56,7 @@ pub struct RustyMonitorConfigModification {
     pub sending_delay_ms: Option<u64>,
 }
 
-/// Generates a monitoring configuration file at `path_to_config` with the content `config`
+/// Generates a monitoring configuration file at `path_to_config` with the content `config`.
 pub fn create_config(config: &RustyMonitorConfig, path_to_config: &PathBuf) -> io::Result<()> {
     let file = fs::OpenOptions::new()
             .create(true)
@@ -67,9 +68,9 @@ pub fn create_config(config: &RustyMonitorConfig, path_to_config: &PathBuf) -> i
     return Ok(());
 }
 
-/// Modifies the provided `config` with the contents inside `modification`
+/// Modifies the provided `config` with the contents inside `modification`.
 /// 
-/// Returns a new `RustyMonitorConfig` with the changes to `config` specified in `modification`
+/// Returns a new `RustyMonitorConfig` with the changes to `config` specified in `modification`.
 pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorConfigModification) -> RustyMonitorConfig {
     let mut modified_config = RustyMonitorConfig {
         ip: modification.ip.unwrap_or(config.ip),
@@ -83,7 +84,7 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
         sending_delay_ms: modification.sending_delay_ms,
     };
 
-    // To modify the vector of monitoring paths, a clone is created
+    // To modify the vector of monitoring paths, a clone is created.
     let mut new_monitoring = config.monitor.clone();
 
     // Atempt to add paths to be monitored
@@ -102,7 +103,7 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
         _ => ()
     }
 
-    // Attempt to remove a path and gracefully provide an error message if failure occurs
+    // Attempt to remove a path and gracefully provide an error message if failure occurs.
     match &modification.remove_monitoring {
         Some(path_buf_list) => {
             for path_buf in path_buf_list {
@@ -122,7 +123,7 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
     return modified_config;
 }
 
-/// Reads and deserializes the monitoring configuration file at `path_to_config`
+/// Reads and deserializes the monitoring configuration file at `path_to_config`.
 pub fn get_config(path_to_config: &PathBuf) -> io::Result<RustyMonitorConfig> {
     // Open the file and attempt to read from it
     let file = fs::OpenOptions::new()
@@ -135,4 +136,43 @@ pub fn get_config(path_to_config: &PathBuf) -> io::Result<RustyMonitorConfig> {
     // Deserialize the content
     let config = serde_json::from_slice::<RustyMonitorConfig>(&content)?;
     return Ok(config);
+}
+
+/// Represents either a certificate generation error or an IO error
+#[derive(Debug)]
+pub enum CertOrIoError {
+    CertError(rcgen::Error),
+    IoError(io::Error),
+}
+
+/// Generates a self-signed certificate for TLS encryption.
+/// 
+/// Will return an error which is either a certificate error or IO error if unsuccessful.
+pub fn generate_self_signed_certificate(path_to_certificate: &PathBuf, path_to_signing_key: &PathBuf, subject_alt_names: Vec<String>) -> Result<(), CertOrIoError> {
+    // Generate the certificate and signing key
+    match rcgen::generate_simple_self_signed(subject_alt_names) {
+        Ok(CertifiedKey { cert, signing_key }) => {
+            // Store certificate
+            match fs::write(path_to_certificate, cert.pem()) {
+                Ok(_) => (),
+                Err(err) => {
+                    return Err(CertOrIoError::IoError(err));
+                }
+            }
+
+            // Store signing key
+            match fs::write(path_to_signing_key, signing_key.serialize_pem()) {
+                Ok(_) => (),
+                Err(err) => {
+                    return Err(CertOrIoError::IoError(err));
+                }
+            }
+        },
+        Err(err) => {
+            // Return certificate error
+            return Err(CertOrIoError::CertError(err));
+        }
+    }
+    
+    return Ok(());
 }

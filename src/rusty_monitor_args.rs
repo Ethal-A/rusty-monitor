@@ -115,7 +115,10 @@ pub enum ConfigCommand {
     Create(Create),
 
     /// Modify an existing configuration
-    Modify(Modify)
+    Modify(Modify),
+
+    /// Generate TLS certificates for encrypted communication
+    GenCert(GenCert),
 }
 
 #[derive(Debug, Args)]
@@ -199,4 +202,19 @@ pub struct Modify {
     /// How much of a delay (in milliseconds) between reading and sending the next buffer size (useful in combination with buffer size to limit bandwidth usage)
     #[arg(short='d', long)]
     pub sending_delay_ms: Option<u64>,
+}
+
+#[derive(Debug, Args)]
+pub struct GenCert {
+    /// Path to the certificate to be generated
+    #[arg(short, long, default_value = "listener.crt")]
+    pub cert: PathBuf,
+
+    /// Path to the signing key to be generated
+    #[arg(short, long, default_value = "listener.key")]
+    pub key: PathBuf,
+
+    /// List of subject alternative names
+    #[arg(short, long, default_values_t = vec!["localhost".to_string(), "127.0.0.1".to_string()])]
+    pub sans: Vec<String>,
 }
