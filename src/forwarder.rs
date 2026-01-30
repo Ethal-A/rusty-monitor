@@ -1,7 +1,7 @@
-use std::{fs::{self, OpenOptions}, io::{self, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::{Path, PathBuf}, thread::{self, sleep}, time::{Duration, SystemTime}};
+use std::{fs::{self, OpenOptions}, io::{self, BufReader, Read}, net::{IpAddr, SocketAddr, TcpStream}, path::{Path, PathBuf}, thread::{self, sleep}, time::{Duration, SystemTime}};
 
 use indicatif::{ProgressBar, ProgressStyle};
-use rusty_monitor::FileDetails;
+use rusty_monitor::{FileDetails, PemRustLsOrIoError, StreamWrapper, get_client_config};
 
 /// A file to be monitored
 #[derive(Debug)]
@@ -46,11 +46,13 @@ impl MonitoredFile {
 pub struct ForwarderConfig {
     pub ip: IpAddr,
     pub port: u16,
-    pub meta_only: bool,                        // Whether to send only the metadata or not
-    pub file_change_checker_ms: u64,            // Upon identifying a change in a file, how long will the monitor wait between file size checks to ensure the file has been completely written to
-    pub file_change_checker_limit: u64,         // Upon identifying a change in a file, how many times will the monitor keep checking that the same file has been updated before giving up and moving onto the next file if it continues to be updated
-    pub sending_buffer_size_bytes: usize,       // How many bytes of the file will be loaded into memory and sent at a time
-    pub sending_delay_ms: Option<u64>,          // How much of a delay (in milliseconds) between reading and sending the next buffer size
+    pub meta_only: bool,                                            // Whether to send only the metadata or not
+    pub file_change_checker_ms: u64,                                // Upon identifying a change in a file, how long will the monitor wait between file size checks to ensure the file has been completely written to
+    pub file_change_checker_limit: u64,                             // Upon identifying a change in a file, how many times will the monitor keep checking that the same file has been updated before giving up and moving onto the next file if it continues to be updated
+    pub sending_buffer_size_bytes: usize,                           // How many bytes of the file will be loaded into memory and sent at a time
+    pub sending_delay_ms: Option<u64>,                              // How much of a delay (in milliseconds) between reading and sending the next buffer size
+    pub certificate: Option<PathBuf>,                               // For TLS encryption if a certificate is provided
+    pub client_certificate_config: Option<rustls::ClientConfig>,    // Created from a certificate path
     pub monitoring_list: Vec<MonitoredFile>,
 }
 
@@ -61,8 +63,17 @@ pub struct Forwarder {
 
 impl Forwarder {
     /// Return an instance of `Forwarder` using `forwarder_config`.
-    pub fn form(forwarder_config: ForwarderConfig) -> Self {
-        Forwarder { forwarder_config, send_queue: Vec::new() }
+    /// 
+    /// Will return a rustls, rustls PEM or IO error if it fails to read and process the certificate.
+    pub fn form(forwarder_config: ForwarderConfig) -> Result<Self, PemRustLsOrIoError> {
+        let mut forwarder = Forwarder { forwarder_config, send_queue: Vec::new() };
+
+        // Handle the configuration for TLS encryption if a certificate was provided
+        if let Some(ref path_to_certificate) = forwarder.forwarder_config.certificate {
+            forwarder.forwarder_config.client_certificate_config = Some(get_client_config(&path_to_certificate)?);
+        }
+
+        return Ok(forwarder);
     }
 
     /// Goes through the list of monitored files and fills the send queue.
@@ -164,9 +175,21 @@ impl Forwarder {
     /// Where {...} represents the serialized JSON of the file details and </br>
     /// aGVsbG8gd29ybGQ= represents the file data </br>
     /// with a new line between the two.
-    fn send(&self, path: &Path, socket: SocketAddr) -> io::Result<()> {
+    fn send(&self, path: &Path, socket: SocketAddr) -> Result<(), PemRustLsOrIoError> {
         // Establish a TCP connection to send everything
-        let mut stream = TcpStream::connect(socket)?;
+        let mut tcp_stream = TcpStream::connect(socket)?;
+        let mut stream: StreamWrapper;
+        let mut connection: rustls::ClientConnection;
+
+        // Establish TLS encryption if a certificate was provided
+        if let Some(client_certificate_config) = &self.forwarder_config.client_certificate_config {
+            let server_name = rustls::pki_types::ServerName::IpAddress(self.forwarder_config.ip.into());
+            connection = rustls::ClientConnection::new(std::sync::Arc::new(client_certificate_config.to_owned()), server_name)?;
+            let tls_stream = rustls::Stream::new(&mut connection, &mut tcp_stream);
+            stream = StreamWrapper::ClientRustlsStream(tls_stream);
+        } else {
+            stream = StreamWrapper::TcpStream(tcp_stream);
+        }
 
         // The spinner is intended to provide user feedback
         let progress_spinner = ProgressBar::new_spinner()

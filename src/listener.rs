@@ -1,12 +1,13 @@
-use std::{fs::{self, OpenOptions}, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream}, path::PathBuf, time::Duration};
+use std::{fs::{self, OpenOptions}, io::{self, BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener}, path::PathBuf, time::Duration};
 
 use chrono::{DateTime, Utc};
 use indicatif::{ProgressBar, ProgressStyle};
-use rusty_monitor::FileDetails;
+use rusty_monitor::{FileDetails, PemRustLsOrIoError, StreamWrapper, get_server_config};
 use serde::Serialize;
 
 const METADATA_FILE_NAME: &str = "metadata.csv";
 const RECEIVING_FILE_EXTENSION: &str = "part";
+const FIRST_BYTE_IN_TLS_ENCRYPTION: u8 = 0x16;
 
 /// This struct represents metadata and other information (such as whether only the metadata was sent)
 /// about the file that is being sent and stored.
@@ -35,32 +36,55 @@ pub struct MetdataRow {
 pub struct ListenerConfig {
     pub port: u16,
     pub storage: PathBuf,
-    pub receiving_buffer_size_bytes: usize,       // How many bytes of the file will be loaded into memory and written at a time
+    pub receiving_buffer_size_bytes: usize,                         // How many bytes of the file will be loaded into memory and written at a time
+    pub certificate: Option<PathBuf>,                               // For TLS encryption if a certificate is provided
+    pub key: Option<PathBuf>,                                       // For TLS encryption if a private key is provided
+    pub server_certificate_config: Option<rustls::ServerConfig>,    // Created from a certificate and private key paths provided
 }
 
-pub struct Listener {
+pub struct Listener<'a> {
     listener_config: ListenerConfig,
     tcp_listener: TcpListener,
-    receive_queue: Vec<(TcpStream, SocketAddr)>,
+    receive_queue: Vec<(StreamWrapper<'a>, SocketAddr)>,
 }
 
-impl Listener {
+impl Listener<'_> {
     /// Returns an instance of `Listener` from the provided `listen_config`
     /// 
-    /// Will attempt to bind the port specified in the `listen_config` provided
-    /// and will return an error if this fails.
-    pub fn from(listener_config: ListenerConfig) -> io::Result<Self> {
+    /// Will attempt to bind the port specified in the `listen_config` provided.
+    /// 
+    /// Will return an rustls, rustls PEM or IO error if the bind fails, setting the listener to non-blocking fails or
+    /// reading and processing the certificate and private key fails.
+    pub fn from(listener_config: ListenerConfig) -> Result<Self, PemRustLsOrIoError> {
         // Bind the port provided
         let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0,0,0,0)), listener_config.port);
-        let tcp_listener = TcpListener::bind(socket)?;
-        tcp_listener.set_nonblocking(true)?; // Set the behaviour of the listener to non-blocking so that incoming connections can be queued and handled separately
-        Ok(
-            Listener {
-                listener_config: listener_config,
-                tcp_listener: tcp_listener,
-                receive_queue: Vec::new(),
+        let tcp_listener = TcpListener::bind(socket).map_err(|err| PemRustLsOrIoError::IoError(err))?;
+        tcp_listener.set_nonblocking(true).map_err(|err| PemRustLsOrIoError::IoError(err))?; // Set the behaviour of the listener to non-blocking so that incoming connections can be queued and handled separately
+
+        // Create listener
+        let mut listener = Listener {
+            listener_config: listener_config,
+            tcp_listener: tcp_listener,
+            receive_queue: Vec::new(),
+        };
+
+        // Check if certificate and key were provided
+        if let Some(ref certificate) = listener.listener_config.certificate {
+            if let Some(ref key) = listener.listener_config.key {
+                let server_certificate_config = match get_server_config(&certificate, &key) {
+                    Ok(server_certificate_config) => server_certificate_config,
+                    Err(err) => {
+                        return Err(err);    // I noticed that some errors returned are not very informative and if possible, it would be better to provide contextual information here about where the error arose from
+                    }
+                };
+
+                listener.listener_config.server_certificate_config = Some(server_certificate_config);
+            } else {
+                return Err(PemRustLsOrIoError::IoError(io::Error::new(io::ErrorKind::NotFound, "certificate provided but key was either was not found or did not exist")));
             }
-        )
+        }
+
+        return Ok(listener);
     }
 
     /// Goes through the list of incoming traffic and will fill in the receive queue
@@ -73,8 +97,58 @@ impl Listener {
         loop {
             match self.tcp_listener.accept() {
                 Ok((stream, socket)) => {
+                    // Important to set non-blocking on the stream as otherwise progress bars and user feedback cause blocking events that cause errors
+                    if let Err(err) = stream.set_nonblocking(false) {
+                        eprintln!("Error occurred whilst setting stream for socket {} to non-blocking (will attempt to shutdown connection): {}", socket, err);
+                        if let Err(err) = stream.shutdown(Shutdown::Both) {
+                            eprintln!("Error occurred whilst shutting down stream for socket {}: {}", socket, err);
+                        }
+                        continue;
+                    }
+
                     println!("Receiving connection from {}", socket);
-                    self.receive_queue.push((stream, socket));
+
+                    // Check if the receiving connection is using TLS encryption
+                    let mut single_buf = [0u8, 1];
+                    match stream.peek(&mut single_buf) {
+                        Ok(_) => {
+                            // Handle two problematic scenarios:
+                            if self.listener_config.server_certificate_config.is_some() && single_buf[0] != FIRST_BYTE_IN_TLS_ENCRYPTION {          // 1. Listener is using TLS whilst forwarder is not
+                                // Problem: Forwarder is not using TLS encryption
+                                println!("Connection from {} is not using TLS encryption where as this listener is configured to use TLS encryption, shutting down connection!", socket);
+                                if let Err(err) = stream.shutdown(Shutdown::Both) {
+                                    eprintln!("Error occurred whilst shutting down stream for socket {}: {}", socket, err);
+                                }
+                                continue;
+                            } else if self.listener_config.server_certificate_config.is_none() && single_buf[0] == FIRST_BYTE_IN_TLS_ENCRYPTION {   // 2. Listener is not using TLS whilst forwarder is
+                                println!("Connection from {} is using TLS encryption where as this listener is not configured to use TLS encryption, shutting down connection!", socket);
+                                if let Err(err) = stream.shutdown(Shutdown::Both) {
+                                    eprintln!("Error occurred whilst shutting down stream for socket {}: {}", socket, err);
+                                }
+                                continue;
+                            }                                                                                                                       // 3 & 4. Listener and forwarder either both use or both do not use TLS encryption - either is not a problem
+                        },
+                        Err(err) => eprintln!("Failed to determine if connection from {} is using TLS encryption: {}", socket, err),
+                    };
+
+                    // Establish TLS encryption if a certificate and private key was provided
+                    let stream_wrapper: StreamWrapper;
+                    let connection: rustls::ServerConnection;
+                    if let Some(server_certificate_config) = &self.listener_config.server_certificate_config {
+                        connection = match rustls::ServerConnection::new(std::sync::Arc::new(server_certificate_config.to_owned())) {
+                            Ok(connection) => connection,
+                            Err(err) => {
+                                eprintln!("Error whilst establishing TLS server connection for socket {}: {}", socket, err);
+                                continue;
+                            }
+                        };
+                        let stream_owned = rustls::StreamOwned::new(connection, stream);
+                        stream_wrapper = StreamWrapper::ServerRustlsStream(stream_owned);
+                    } else {
+                        stream_wrapper = StreamWrapper::TcpStream(stream);
+                    }
+
+                    self.receive_queue.push((stream_wrapper, socket));
                     return true;
                 },
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {    // Only possible because listener is set to non-blocking, otherwise this will be an infinite loop
@@ -92,7 +166,7 @@ impl Listener {
     /// store the content inside the provided `file`.
     /// 
     /// Will return an error if unsuccessful.
-    fn read_stream_and_write_file(&self, reader: &mut BufReader<&TcpStream>, path: &PathBuf, file_size: u64) -> io::Result<()> {
+    fn read_stream_and_write_file(&self, reader: &mut BufReader<&mut StreamWrapper>, path: &PathBuf, file_size: u64) -> io::Result<()> {
         // Try creating the storage directory if it does not exist
         match path.parent() {
             Some(parent) => {
@@ -129,7 +203,7 @@ impl Listener {
 
             // Handle unexpected end of file
             if bytes_read == 0 {
-                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, format!("Unexpected closure of connection before file finished transferring")));
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, format!("Unexpected closure of connection before file finished transferring.")));
             }
             
             file.write_all(&buffer[..bytes_read])?;
@@ -158,14 +232,11 @@ impl Listener {
     /// Where {...} represents the serialized JSON of the file details and </br>
     /// aGVsbG8gd29ybGQ= represents the file data </br>
     /// with a new line between the two.
-    fn receive(&self, stream: &TcpStream, socket: &SocketAddr) -> io::Result<()> {
+    fn receive(&self, stream: &mut StreamWrapper, socket: &SocketAddr) -> io::Result<()> {
         // Create the directory to the storage if it does not exist
         if !self.listener_config.storage.exists() {
             fs::create_dir_all(&self.listener_config.storage)?;
         }
-
-        // Important to set non-blocking on the stream as otherwise progress bars and user feedback cause blocking events that cause errors
-        stream.set_nonblocking(false)?;
 
         // The spinner is intended to provide user feedback
         let progress_spinner = ProgressBar::new_spinner()
@@ -286,8 +357,8 @@ impl Listener {
     pub fn process_next_in_queue(&mut self) -> bool {
         // Retrieve the next item in the queue if available otherwise just return
         match self.receive_queue.pop() {
-            Some((stream, socket)) => {
-                match self.receive(&stream, &socket) {
+            Some((mut stream, socket)) => {
+                match self.receive(&mut stream, &socket) {
                     Ok(_) => {
                         println!("Successfully received file data from {}", socket);
                         return true;

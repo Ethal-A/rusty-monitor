@@ -43,6 +43,8 @@ fn main() -> io::Result<()> {
                         file_change_checker_limit: create_args.file_change_checker_limit,
                         buffer_size_bytes: create_args.buffer_size_bytes,
                         sending_delay_ms: create_args.sending_delay_ms,
+                        certificate: create_args.certificate,
+                        key: create_args.key,
                     }, &args.config)?;
                     return Ok(());
                 },
@@ -63,6 +65,8 @@ fn main() -> io::Result<()> {
                                 file_change_checker_limit: modify_args.file_change_checker_limit,
                                 buffer_size_bytes: modify_args.buffer_size_bytes,
                                 sending_delay_ms: modify_args.sending_delay_ms,
+                                certificate: modify_args.certificate,
+                                key: modify_args.key,
                             }),
                         &args.config)?;
                     return Ok(());
@@ -94,6 +98,8 @@ fn main() -> io::Result<()> {
                 sending_buffer_size_bytes: Monitor::DEFAULT_SENDING_BUFFER_SIZE_BYTES,
                 sending_delay_ms: Monitor::DEFAULT_SENDING_DELAY_MS,
                 monitoring_list: Monitor::DEFAULT_MONITORING_LIST,
+                certificate: Monitor::DEFAULT_CERTIFICATE,
+                client_certificate_config: Monitor::DEFAULT_CLIENT_CERTIFICATE_CONFIG,
             };
 
             // Apply configuration file if relevant
@@ -107,6 +113,7 @@ fn main() -> io::Result<()> {
                 forwarder_config.file_change_checker_limit = config_file_content.file_change_checker_limit;
                 forwarder_config.sending_buffer_size_bytes = config_file_content.buffer_size_bytes;
                 forwarder_config.sending_delay_ms = config_file_content.sending_delay_ms;
+                forwarder_config.certificate = config_file_content.certificate;
             }
 
             // Apply arguments if relevant
@@ -119,9 +126,15 @@ fn main() -> io::Result<()> {
             forwarder_config.file_change_checker_limit = if let Some(file_change_checker_limit) = monitor_args.file_change_checker_limit { file_change_checker_limit } else { forwarder_config.file_change_checker_limit };
             forwarder_config.sending_buffer_size_bytes = if let Some(buffer_size_bytes) = monitor_args.buffer_size_bytes { buffer_size_bytes } else { forwarder_config.sending_buffer_size_bytes };
             forwarder_config.sending_delay_ms = if let Some(sending_delay_ms) = monitor_args.sending_delay_ms { Some(sending_delay_ms) } else { forwarder_config.sending_delay_ms };
+            forwarder_config.certificate = if let Some(certificate) = monitor_args.certificate { Some(certificate) } else { forwarder_config.certificate };
 
             // Setup forwarder to monitor the files provided
-            let mut forwarder = Forwarder::form(forwarder_config);
+            let mut forwarder = match Forwarder::form(forwarder_config) {
+                Ok(forwarder) => forwarder,
+                Err(err) => {
+                    panic!("Error retrieving certificate details for TLS encryption: {}", err); // Only cause of a possible error (although I prefer that the details of the error be provided by the function that raises the error)
+                },
+            };
 
             // Enter infinite loop of monitoring the files
             loop {
@@ -135,6 +148,9 @@ fn main() -> io::Result<()> {
                 port: Listen::DEFAULT_PORT,
                 storage: PathBuf::from(Listen::DEFAULT_STORAGE),
                 receiving_buffer_size_bytes: Listen::DEFAULT_RECEIVING_BUFFER_SIZE_BYTES,
+                certificate: Listen::DEFAULT_CERTIFICATE,
+                key: Listen::DEFAULT_KEY,
+                server_certificate_config: Listen::DEFAULT_SERVER_CERTIFICATE_CONFIG,
             };
 
             // Apply configuration file if relevant
@@ -143,15 +159,24 @@ fn main() -> io::Result<()> {
                 listener_config.port = config_file_content.port;
                 listener_config.storage = config_file_content.storage;
                 listener_config.receiving_buffer_size_bytes = config_file_content.buffer_size_bytes;
+                listener_config.certificate = config_file_content.certificate;
+                listener_config.key = config_file_content.key;
             }
 
             // Apply arguments if relevant
             listener_config.port = if let Some(port) = listen_args.port { port } else { listener_config.port };
             listener_config.storage = if let Some(storage) = &listen_args.storage { storage.to_path_buf() } else { listener_config.storage };
             listener_config.receiving_buffer_size_bytes = if let Some(buffer_size_bytes) = listen_args.buffer_size_bytes { buffer_size_bytes } else { listener_config.receiving_buffer_size_bytes };
+            listener_config.certificate = if let Some(listen_tls) = &listen_args.listen_tls { Some(listen_tls.certificate.clone()) } else { listener_config.certificate };
+            listener_config.key = if let Some(listen_tls) = &listen_args.listen_tls { Some(listen_tls.key.clone()) } else { listener_config.key };
 
             // Setup listener to receive incoming transfers of data
-            let mut listener = Listener::from(listener_config)?;
+            let mut listener = match Listener::from(listener_config) {
+                Ok(listener) => listener,
+                Err(err) => {
+                    panic!("Error occurred whilst creating listener: {}", err);
+                },
+            };
 
             // Enter infinite loop of listening and processing incoming connections
             loop {

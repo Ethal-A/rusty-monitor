@@ -53,7 +53,7 @@ pub struct Monitor {
     pub monitor: Option<Vec<PathBuf>>,
 
     /// The millisecond delay between checks of the file size up to the file change checker limit to ensure it has stopped updating
-    #[arg(short='c', long)]
+    #[arg(short='e', long)]
     pub file_change_checker_ms: Option<u64>,
 
     /// The number of times the file size will be checked to ensure the file has stopped updating, if the file is still updating the monitor will return to the file later
@@ -67,6 +67,10 @@ pub struct Monitor {
     /// How much of a delay (in milliseconds) between reading and sending the next buffer size (useful in combination with buffer size to limit bandwidth usage)
     #[arg(short='d', long)]
     pub sending_delay_ms: Option<u64>,
+
+    /// The path to the certificate for TLS encryption
+    #[arg(short, long, default_value = None)]
+    pub certificate: Option<PathBuf>,
 }
 
 /// Provides default values which can be used elsewhere
@@ -79,7 +83,8 @@ impl Monitor {
     pub const DEFAULT_SENDING_BUFFER_SIZE_BYTES: usize = 64 * 1024;
     pub const DEFAULT_SENDING_DELAY_MS: Option<u64> = None;
     pub const DEFAULT_MONITORING_LIST: Vec<MonitoredFile> = Vec::new();
-
+    pub const DEFAULT_CERTIFICATE: Option<PathBuf> = None;
+    pub const DEFAULT_CLIENT_CERTIFICATE_CONFIG: Option<rustls::ClientConfig> = None;
 }
 
 #[derive(Debug, Args)]
@@ -95,12 +100,29 @@ pub struct Listen {
     /// The buffer size in bytes used by either monitor or listen mode to determine how much of the file data will be read into memory and sent or stored at any one time - does not need to be the same between monitor and listener
     #[arg(short, long)]
     pub buffer_size_bytes: Option<usize>,
+
+    #[clap(flatten)]
+    pub listen_tls: Option<ListenTls>,
+}
+
+#[derive(Debug, Args)]
+pub struct ListenTls {
+    /// The path to the certificate for TLS encryption
+    #[arg(short, long, default_value = None)]
+    pub certificate: PathBuf,
+
+    /// The path to the private key for TLS encryption
+    #[arg(short, long, default_value = None)]
+    pub key: PathBuf,
 }
 
 impl Listen {
     pub const DEFAULT_PORT: u16 = 8000;
     pub const DEFAULT_STORAGE: &str = "listener";
     pub const DEFAULT_RECEIVING_BUFFER_SIZE_BYTES: usize = 64 * 1024; // 64KB
+    pub const DEFAULT_CERTIFICATE: Option<PathBuf> = None;
+    pub const DEFAULT_KEY: Option<PathBuf> = None;
+    pub const DEFAULT_SERVER_CERTIFICATE_CONFIG: Option<rustls::ServerConfig> = None;
 }
 
 #[derive(Debug, Args)]
@@ -135,12 +157,12 @@ pub struct Create {
     #[arg(short='o', long, default_value_t=Monitor::DEFAULT_META_ONLY)]
     pub meta_only: bool,
 
-    /// Specify a default path to the directory where received data is stored
+    /// The path to the directory where received data is stored
     #[arg(short, long, default_value = Listen::DEFAULT_STORAGE)]
     pub storage: PathBuf,
 
     /// The millisecond delay between checks of the file size up to the file change checker limit to ensure it has stopped updating
-    #[arg(short='c', long, default_value_t = Monitor::DEFAILT_FILE_CHANGE_CHECKER_MS)]
+    #[arg(short='e', long, default_value_t = Monitor::DEFAILT_FILE_CHANGE_CHECKER_MS)]
     pub file_change_checker_ms: u64,
 
     /// The number of times the file size will be checked to ensure the file has stopped updating, if the file is still updating the monitor will return to the file later
@@ -158,6 +180,14 @@ pub struct Create {
     /// List of paths to monitor
     #[arg(short, long, num_args=1.., default_values=Vec::<String>::new())]
     pub monitor: Vec<PathBuf>,
+
+    /// The path to the certificate for TLS encryption
+    #[arg(short, long, default_value = None)]
+    pub certificate: Option<PathBuf>,
+
+    /// The path to the private key for TLS encryption (required for only the listener)
+    #[arg(short, long, default_value = None)]
+    pub key: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -188,7 +218,7 @@ pub struct Modify {
     pub storage: Option<PathBuf>,
 
     /// The millisecond delay between checks of the file size up to the file change checker limit to ensure it has stopped updating
-    #[arg(short='c', long)]
+    #[arg(short='e', long)]
     pub file_change_checker_ms: Option<u64>,
 
     /// The number of times the file size will be checked to ensure the file has stopped updating, if the file is still updating the monitor will return to the file later
@@ -202,6 +232,14 @@ pub struct Modify {
     /// How much of a delay (in milliseconds) between reading and sending the next buffer size (useful in combination with buffer size to limit bandwidth usage)
     #[arg(short='d', long)]
     pub sending_delay_ms: Option<u64>,
+
+    /// The path to the certificate for TLS encryption
+    #[arg(short, long, default_value = None)]
+    pub certificate: Option<PathBuf>,
+
+    /// The path to the private key for TLS encryption (required for only the listener)
+    #[arg(short, long, default_value = None)]
+    pub key: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

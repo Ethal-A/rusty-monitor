@@ -1,7 +1,8 @@
 use rcgen::{CertifiedKey};
+use rustls::{ClientConfig, RootCertStore, ServerConfig, pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject}};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io::{self, BufReader, BufWriter, Read}, net::IpAddr, path::PathBuf, time::SystemTime
+    fmt::Display, fs::{self, OpenOptions}, io::{self, BufReader, BufWriter, Read, Write}, net::{IpAddr, TcpStream}, path::PathBuf, time::SystemTime
 };
 
 /// File data to be sent to the receiver.
@@ -39,6 +40,8 @@ pub struct  RustyMonitorConfig {
     pub file_change_checker_limit: u64,
     pub buffer_size_bytes: usize,
     pub sending_delay_ms: Option<u64>,
+    pub certificate: Option<PathBuf>,
+    pub key: Option<PathBuf>,
 }
 
 /// Modifications of the configuration for the program.
@@ -54,6 +57,8 @@ pub struct RustyMonitorConfigModification {
     pub file_change_checker_limit: Option<u64>,
     pub buffer_size_bytes: Option<usize>,
     pub sending_delay_ms: Option<u64>,
+    pub certificate: Option<PathBuf>,
+    pub key: Option<PathBuf>,
 }
 
 /// Generates a monitoring configuration file at `path_to_config` with the content `config`.
@@ -82,7 +87,19 @@ pub fn modify_config(config: &RustyMonitorConfig, modification: &RustyMonitorCon
         file_change_checker_limit: modification.file_change_checker_limit.unwrap_or(config.file_change_checker_limit),
         buffer_size_bytes: modification.buffer_size_bytes.unwrap_or(config.buffer_size_bytes),
         sending_delay_ms: modification.sending_delay_ms,
+        certificate: None,  // Handled in match statement later
+        key: None,          // Handled in match statement later
     };
+    
+    // Replace option if something was provided and keep the same otherwise
+    match &modification.certificate {
+        Some(certificate) => { modified_config.certificate = Some(certificate.clone()) },
+        None => { modified_config.certificate = config.certificate.clone() }
+    }
+    match &modification.key {
+        Some(key) => { modified_config.key = Some(key.clone()) },
+        None => { modified_config.key = config.key.clone() }
+    }
 
     // To modify the vector of monitoring paths, a clone is created.
     let mut new_monitoring = config.monitor.clone();
@@ -175,4 +192,141 @@ pub fn generate_self_signed_certificate(path_to_certificate: &PathBuf, path_to_s
     }
     
     return Ok(());
+}
+
+
+/// Allows handling of rustls PEM errors, rustls or IO errors
+#[derive(Debug)]
+pub enum PemRustLsOrIoError {
+    PemError(rustls::pki_types::pem::Error),
+    RustlsError(rustls::Error),
+    IoError(io::Error),
+}
+
+impl Display for PemRustLsOrIoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PemRustLsOrIoError::IoError(err) => err.fmt(f),
+            PemRustLsOrIoError::PemError(err) => err.fmt(f),
+            PemRustLsOrIoError::RustlsError(err) => err.fmt(f),
+        }
+    }
+}
+
+impl From<io::Error> for PemRustLsOrIoError {
+    fn from(err: io::Error) -> Self {
+        PemRustLsOrIoError::IoError(err)
+    }
+}
+
+impl From<rustls::Error> for PemRustLsOrIoError {
+    fn from(err: rustls::Error) -> Self {
+        PemRustLsOrIoError::RustlsError(err)
+    }
+}
+
+impl From<rustls::pki_types::pem::Error> for PemRustLsOrIoError {
+    fn from(err: rustls::pki_types::pem::Error) -> Self {
+        PemRustLsOrIoError::PemError(err)
+    }
+}
+
+impl From<serde_json::Error> for PemRustLsOrIoError {
+    fn from(err: serde_json::Error) -> Self {
+        PemRustLsOrIoError::IoError(io::Error::from(err))
+    }
+}
+
+/// Allows handling of both TCP stream and rustls stream
+#[derive(Debug)]
+pub enum StreamWrapper<'a> {
+    TcpStream(TcpStream),
+    ClientRustlsStream(rustls::Stream<'a, rustls::ClientConnection, TcpStream>),
+    ServerRustlsStream(rustls::StreamOwned<rustls::ServerConnection, TcpStream>),
+}
+
+impl StreamWrapper<'_> {
+    pub fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        match self {
+            StreamWrapper::TcpStream(tcp_stream) => return tcp_stream.write_all(buf),
+            StreamWrapper::ClientRustlsStream(rustls_stream) => return rustls_stream.write_all(buf),
+            StreamWrapper::ServerRustlsStream(rustls_stream) => return rustls_stream.write_all(buf),
+        }
+    }
+
+    pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            StreamWrapper::TcpStream(tcp_stream) => return tcp_stream.read(buf),
+            StreamWrapper::ClientRustlsStream(rustls_stream) => return rustls_stream.read(buf),
+            StreamWrapper::ServerRustlsStream(rustls_stream) => return rustls_stream.read(buf),
+        }
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        match self {
+            StreamWrapper::TcpStream(tcp_stream) => return tcp_stream.flush(),
+            StreamWrapper::ClientRustlsStream(rustls_stream) => return rustls_stream.flush(),
+            StreamWrapper::ServerRustlsStream(rustls_stream) => return rustls_stream.flush(),
+        }
+    }
+}
+
+impl Read for StreamWrapper<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            StreamWrapper::TcpStream(tcp_stream) => return tcp_stream.read(buf),
+            StreamWrapper::ClientRustlsStream(rustls_stream) => return rustls_stream.read(buf),
+            StreamWrapper::ServerRustlsStream(rustls_stream) => return rustls_stream.read(buf),
+        }
+    }
+}
+
+/// Reads the certificate at `path_to_certificate` and returns a client config.
+/// 
+/// Note that it is assumed that the certificate is self-signed.
+/// 
+/// Will return a rustls, rustls PEM or IO error if it fails to read and process the certificate.
+pub fn get_client_config(path_to_certificate: &PathBuf) -> Result<ClientConfig, PemRustLsOrIoError> {
+    // Read certificate from file
+    let file = OpenOptions::new()
+        .read(true)
+        .open(path_to_certificate).map_err(|err| PemRustLsOrIoError::IoError(err))?;
+    let cert_dir = CertificateDer::from_pem_reader(file).map_err(|err| PemRustLsOrIoError::PemError(err))?;
+
+    // Create root certificate of just the self signed certificate provided
+    let mut root_cert = RootCertStore::empty();
+    root_cert.add(cert_dir).map_err(|err| PemRustLsOrIoError::RustlsError(err))?;
+
+    // Create client config for certification
+    let client_config = rustls::ClientConfig::builder()
+        .with_root_certificates(root_cert)
+        .with_no_client_auth();
+
+    return Ok(client_config);
+}
+
+/// Reads the certificate at `path_to_certificate` and the private key at `path_to_private_key` and returns a server config.
+/// 
+/// Note that it is assumed that the certificate is self-signed and that there is no client authentication.
+/// 
+/// Will return a rustls, rustls PEM or IO error if it fails to read and process the certificate.
+pub fn get_server_config(path_to_certificate: &PathBuf, path_to_private_key: &PathBuf) -> Result<ServerConfig, PemRustLsOrIoError> {
+    // Read the certificate from the file
+    let cert_file = OpenOptions::new()
+        .read(true)
+        .open(path_to_certificate).map_err(|err| PemRustLsOrIoError::IoError(err))?;
+    let cert_dir = CertificateDer::from_pem_reader(cert_file).map_err(|err| PemRustLsOrIoError::PemError(err))?;
+
+    // Read the private key from the file
+    let priv_file = OpenOptions::new()
+        .read(true)
+        .open(path_to_private_key).map_err(|err| PemRustLsOrIoError::IoError(err))?;
+    let priv_key = PrivateKeyDer::from_pem_reader(priv_file).map_err(|err| PemRustLsOrIoError::PemError(err))?;
+
+    // Create server config
+    let server_config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_dir], priv_key)?;
+
+    return Ok(server_config);
 }
