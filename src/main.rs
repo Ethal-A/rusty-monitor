@@ -19,6 +19,11 @@ fn main() -> io::Result<()> {
             // Configuration is being generated, continue
         } else if let ConfigCommand::GenCert(_) = config.config_command {
             // Certificate is being generated, continue
+        } else if let ConfigCommand::Modify(_) = config.config_command {
+            // Configuration is being modified, check that it exists
+            if !args.config.exists() {
+                panic!("Error: Configuration does not exist or could not be found. Use \n\t--config\n to specify the path to the configuration or\n\tconfig create\n to generate a configuration file (can be combined with --config to specify a location for the configuration and a file name)")    
+            }
         } else {
             // Preferrably this would be a singular condition checking if the commands passed are not 'config create' or `config gen-cert` and if the configuration does not exist or is in no configuration mode, however, I am not sure how to do this nor can I find a way that rust allows this easily without nested match operations
             panic!("Error: Configuration does not exist or could not be found. Use \n\t--config\n to specify the path to the configuration or\n\tconfig create\n to generate a configuration file (can be combined with --config to specify a location for the configuration and a file name)")
