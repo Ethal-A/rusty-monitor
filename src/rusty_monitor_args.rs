@@ -76,7 +76,7 @@ pub struct Monitor {
 /// Provides default values which can be used elsewhere
 impl Monitor {
     pub const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    pub const DEFAULT_PORT: u16 = 8000;
+    pub const DEFAULT_PORT: u16 = 7225;
     pub const DEFAULT_META_ONLY: bool = false;
     pub const DEFAILT_FILE_CHANGE_CHECKER_MS: u64 = 100;
     pub const DEFAULT_FILE_CHANGE_CHECKER_LIMIT: u64 = 30;
@@ -117,7 +117,7 @@ pub struct ListenTls {
 }
 
 impl Listen {
-    pub const DEFAULT_PORT: u16 = 8000;
+    pub const DEFAULT_PORT: u16 = 7225;
     pub const DEFAULT_STORAGE: &str = "listener";
     pub const DEFAULT_RECEIVING_BUFFER_SIZE_BYTES: usize = 64 * 1024; // 64KB
     pub const DEFAULT_CERTIFICATE: Option<PathBuf> = None;
