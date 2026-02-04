@@ -290,12 +290,12 @@ pub fn get_client_config(path_to_certificate: &PathBuf) -> Result<ClientConfig, 
     // Read certificate from file
     let file = OpenOptions::new()
         .read(true)
-        .open(path_to_certificate).map_err(|err| PemRustLsOrIoError::IoError(err))?;
-    let cert_dir = CertificateDer::from_pem_reader(file).map_err(|err| PemRustLsOrIoError::PemError(err))?;
+        .open(path_to_certificate)?;
+    let cert_dir = CertificateDer::from_pem_reader(file)?;
 
     // Create root certificate of just the self signed certificate provided
     let mut root_cert = RootCertStore::empty();
-    root_cert.add(cert_dir).map_err(|err| PemRustLsOrIoError::RustlsError(err))?;
+    root_cert.add(cert_dir)?;
 
     // Create client config for certification
     let client_config = rustls::ClientConfig::builder()
@@ -314,14 +314,14 @@ pub fn get_server_config(path_to_certificate: &PathBuf, path_to_private_key: &Pa
     // Read the certificate from the file
     let cert_file = OpenOptions::new()
         .read(true)
-        .open(path_to_certificate).map_err(|err| PemRustLsOrIoError::IoError(err))?;
-    let cert_dir = CertificateDer::from_pem_reader(cert_file).map_err(|err| PemRustLsOrIoError::PemError(err))?;
+        .open(path_to_certificate)?;
+    let cert_dir = CertificateDer::from_pem_reader(cert_file)?;
 
     // Read the private key from the file
     let priv_file = OpenOptions::new()
         .read(true)
-        .open(path_to_private_key).map_err(|err| PemRustLsOrIoError::IoError(err))?;
-    let priv_key = PrivateKeyDer::from_pem_reader(priv_file).map_err(|err| PemRustLsOrIoError::PemError(err))?;
+        .open(path_to_private_key)?;
+    let priv_key = PrivateKeyDer::from_pem_reader(priv_file)?;
 
     // Create server config
     let server_config = rustls::ServerConfig::builder()

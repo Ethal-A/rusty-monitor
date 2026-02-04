@@ -58,8 +58,8 @@ impl Listener<'_> {
     pub fn from(listener_config: ListenerConfig) -> Result<Self, PemRustLsOrIoError> {
         // Bind the port provided
         let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0,0,0,0)), listener_config.port);
-        let tcp_listener = TcpListener::bind(socket).map_err(|err| PemRustLsOrIoError::IoError(err))?;
-        tcp_listener.set_nonblocking(true).map_err(|err| PemRustLsOrIoError::IoError(err))?; // Set the behaviour of the listener to non-blocking so that incoming connections can be queued and handled separately
+        let tcp_listener = TcpListener::bind(socket)?;
+        tcp_listener.set_nonblocking(true)?; // Set the behaviour of the listener to non-blocking so that incoming connections can be queued and handled separately
 
         // Create listener
         let mut listener = Listener {
