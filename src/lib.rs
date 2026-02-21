@@ -70,7 +70,7 @@ pub fn create_config(config: &RustyMonitorConfig, path_to_config: &PathBuf) -> i
             .open(path_to_config)?;
     let buf_writer = BufWriter::new(file);
     serde_json::to_writer(buf_writer, config)?;
-    return Ok(());
+    Ok(())
 }
 
 /// Modifies the provided `config` with the contents inside `modification`.
@@ -191,7 +191,7 @@ pub fn generate_self_signed_certificate(path_to_certificate: &PathBuf, path_to_s
         }
     }
     
-    return Ok(());
+    Ok(())
 }
 
 

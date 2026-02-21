@@ -37,7 +37,7 @@ impl MonitoredFile {
             return false;
         }
         self.last_edited = Some(date);
-        return true;
+        true
     }
 }
 
@@ -70,10 +70,10 @@ impl Forwarder {
 
         // Handle the configuration for TLS encryption if a certificate was provided
         if let Some(ref path_to_certificate) = forwarder.forwarder_config.certificate {
-            forwarder.forwarder_config.client_certificate_config = Some(get_client_config(&path_to_certificate)?);
+            forwarder.forwarder_config.client_certificate_config = Some(get_client_config(path_to_certificate)?);
         }
 
-        return Ok(forwarder);
+        Ok(forwarder)
     }
 
     /// Goes through the list of monitored files and fills the send queue.
@@ -234,7 +234,7 @@ impl Forwarder {
                     eprintln!("Warning: unexpected end of file when reading and sending: {}", path.display());
                     break;
                 }
-                stream.write_all(&mut buffer[..bytes_read])?;   // Avoids writing null values
+                stream.write_all(&buffer[..bytes_read])?;   // Avoids writing null values
 
                 // Increment progress bar to provide user feedback
                 progress_bar.inc(bytes_read.try_into().unwrap_or(0));
@@ -269,12 +269,12 @@ impl Forwarder {
         match self.send(&path_buf, socket) {
             Ok(_) => {
                 println!("Successfully sent file data from path {} to IP {} on port {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port);
-                return true;
+                true
             },
             Err(err) => {
                 self.send_queue.push(path_buf.clone());
                 eprintln!("Error sending file data at {} to IP {} on port {}: {}", path_buf.display(), self.forwarder_config.ip, self.forwarder_config.port, err);
-                return false;
+                false
             }
         }
     }

@@ -51,7 +51,7 @@ fn main() -> io::Result<()> {
                         certificate: create_args.certificate,
                         key: create_args.key,
                     }, &args.config)?;
-                    return Ok(());
+                    Ok(())
                 },
 
                 // Modify the existing configuration 
@@ -74,7 +74,7 @@ fn main() -> io::Result<()> {
                                 key: modify_args.key,
                             }),
                         &args.config)?;
-                    return Ok(());
+                    Ok(())
                 },
 
                 // Generate self signed certificate
@@ -88,7 +88,7 @@ fn main() -> io::Result<()> {
                             }
                         }
                     }
-                    return Ok(());
+                    Ok(())
                 }
             }
         },

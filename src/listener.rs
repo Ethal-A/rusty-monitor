@@ -71,7 +71,7 @@ impl Listener<'_> {
         // Check if certificate and key were provided
         if let Some(ref certificate) = listener.listener_config.certificate {
             if let Some(ref key) = listener.listener_config.key {
-                let server_certificate_config = match get_server_config(&certificate, &key) {
+                let server_certificate_config = match get_server_config(certificate, key) {
                     Ok(server_certificate_config) => server_certificate_config,
                     Err(err) => {
                         return Err(err);    // I noticed that some errors returned are not very informative and if possible, it would be better to provide contextual information here about where the error arose from
@@ -84,7 +84,7 @@ impl Listener<'_> {
             }
         }
 
-        return Ok(listener);
+        Ok(listener)
     }
 
     /// Goes through the list of incoming traffic and will fill in the receive queue
@@ -193,7 +193,7 @@ impl Listener<'_> {
             .create(true)
             .truncate(true)
             .write(true)
-            .open(&path)?;
+            .open(path)?;
 
         let mut buffer = vec![0_u8; self.listener_config.receiving_buffer_size_bytes];
         let mut bytes_received = 0;
@@ -203,7 +203,7 @@ impl Listener<'_> {
 
             // Handle unexpected end of file
             if bytes_read == 0 {
-                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, format!("Unexpected closure of connection before file finished transferring.")));
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "Unexpected closure of connection before file finished transferring."));
             }
             
             file.write_all(&buffer[..bytes_read])?;
@@ -305,14 +305,13 @@ impl Listener<'_> {
             metdata_file_path.push(METADATA_FILE_NAME);
             let metadata_file = OpenOptions::new()
                 .create(true)   // Create the file if it does not aleady exist
-                .write(true)    // Write to the file
                 .append(true)   // Append to the file
                 .open(&metdata_file_path)?;
 
             // Determine if a header is required by checking if the file exists
             let metadata_file_exists = metdata_file_path.exists();
+            #[allow(clippy::nonminimal_bool)]   // Just a side note: the above condition can also be written more succinctly as !(metadata_file_exists && !fs::metadata(&metdata_file_path)?.len() == 0) but this would may be harder to understand.
             let does_not_exist_or_is_empty = !metadata_file_exists || (metadata_file_exists && fs::metadata(&metdata_file_path)?.len() == 0); // Must check meta_file_exists when checking emptiness to avoid error using short circuit evaluation
-            // Just a side note: the above condition can also be written more succinctly as !(metadata_file_exists && !fs::metadata(&metdata_file_path)?.len() == 0) but this would may be harder to understand.
 
             // Prepare row to write
             let file_created_time: DateTime<Utc> = file_details.file_created_time.into();
@@ -322,7 +321,7 @@ impl Listener<'_> {
                 hostname: file_details.hostname.clone(),
                 file_path: file_details.file_path.clone(),
                 file_name: file_details.file_name.clone(),  // Cloned so it can be used in user feedback as part of the progress spinner
-                file_size: file_details.file_size.clone(),
+                file_size: file_details.file_size,
                 file_created_time: format!("{}", file_created_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
                 file_last_modified_time: format!("{}", file_last_modified_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
                 file_last_accessed_time: format!("{}", file_last_accessed_time.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
@@ -361,16 +360,16 @@ impl Listener<'_> {
                 match self.receive(&mut stream, &socket) {
                     Ok(_) => {
                         println!("Successfully received file data from {}", socket);
-                        return true;
+                        true
                     },
                     Err(err) => {
                         println!("Error receiving file data from {}: {}", socket, err);
-                        return false;
+                        false
                     }
                 }
             }
             None => {
-                return true;
+                true
             }
         }
     }
